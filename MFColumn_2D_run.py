@@ -46,17 +46,14 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
     initial_out_of_straightness_dirn=wind_data[frame_key]["initial_out_of_straightness_dirn"]
 
 
-    Frame=MFColumn_2D(Frame_details.bay_width, Frame_details.story_height, Frame_details.column_no_of_ele, Frame_details.beam_no_of_ele,  
-                        beam_section=Frame_details.beam_section,
+    Frame=MFColumn_2D( Frame_details.story_height, Frame_details.column_no_of_ele,
                         column_section=Frame_details.column_section,
                         support=Frame_details.support,
                         D_floor_intensity=Frame_details.D_floor_intensity,
                         D_roof_intensity=Frame_details.D_roof_intensity,
                         L_floor_intensity=Frame_details.L_floor_intensity,
                         L_roof_intensity=Frame_details.L_roof_intensity,
-                    #   Wind_load_floor=Frame_details.Wind_load_floor,
                         Base_Wind_load=Frame_details.Base_Wind_load,
-                        Wall_load=Frame_details.Wall_load,
                         load_combination_multipliers=Frame_details.load_comb_multipliers,
                         Frame_id=Frame_details.Frame_id,
                         Material_obj=Steel,
@@ -93,7 +90,6 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
             wind_data[frame_key]["initial_out_of_straightness_dirn"]=calculated_initial_out_of_straightness_dirn
             wind_data[frame_key]["initial_out_of_straightness_dirn_source"] = "analysis"
             save_wind_dirn_data(data=wind_data,json_wind_dirn_path=json_wind_dirn_path)
-
 
     Frame.generate_Nodes_and_Element_Connectivity()
     Frame.create_distorted_nodes_and_element_connectivity()
@@ -1017,11 +1013,11 @@ if __name__ == "__main__":
     n_process=comm.Get_size()
 
 
-    step_size_V=100000
+    step_size_V=1000000
 
     step_size_L=10000
 
-    tolerance_V=1e-8
+    tolerance_V=1e-5
     tolerance_L=1e-3
     iterations=10
     new_analysis_run=True
@@ -1029,15 +1025,15 @@ if __name__ == "__main__":
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
-    column_section_names=['W40X392']
 
-    slenderness_ratios = np.arange(10,130,10)
-    slenderness_ratios = [25,65]
+
+    slenderness_ratios = np.arange(120)
+    slenderness_ratios = [110,120,130]
     
     No_of_stories=[1]
     
     bending_axes=['x','y']
-    bending_axes=['x']
+    # bending_axes=['x']
 
     Analysis_type= [  'GMNIA','GNA','GNA_Notional_Loads']  
     Analysis_type= [ 'GMNIA','GNA_Notional_Loads', 'GNA_no_stiffness_reduction']  
@@ -1046,8 +1042,10 @@ if __name__ == "__main__":
     Material_type=["50_ksi"]
 
     supports=['f','p']
-    supports=['p']
-    
+    # supports=['p']
+
+    Leaning_column=True
+    Leaning_column_load_ratios=[0]
 
     theta_list = np.linspace(0, 90,91) 
 
@@ -1056,58 +1054,59 @@ for support in supports:
     for material in Material_type:
         for bending_axis in bending_axes:
             for no_of_story in No_of_stories:
-                for column_section_name in column_section_names:
+                for leaning_column_load_ratio in Leaning_column_load_ratios:
+                    for column_section_name in column_section_names:
 
-                    story_heights = get_storey_height_list_for_a_section(
-                        column_section_name,
-                        bending_axis,
-                        slenderness_ratios,
-                    )
+                        story_heights = get_storey_height_list_for_a_section(
+                            column_section_name,
+                            bending_axis,
+                            slenderness_ratios,
+                        )
 
-                    print(story_heights)
+                        print(story_heights)
 
 
 
-                    for story_height in story_heights:
-                        story_height = round(float(story_height), 3)
+                        for story_height in story_heights:
+                            story_height = round(float(story_height), 3)
 
-                        # Distribute every complete combination among MPI ranks
-                        if task_count % n_process == pid:
-                            print(
-                                f"Rank {pid}: task {task_count}, "
-                                f"material={material}, "
-                                f"axis={bending_axis}, "
-                                f"stories={no_of_story}, "
-                                f"section={column_section_name}, "
-                                f"height={story_height}"
-                            )
-
-                            frame_name = (
-                                check_and_create_new_entries_in_column_config_file(
-                                    column_section_name,
-                                    story_height,
-                                    no_of_story,
-                                    bending_axis,
-                                    material,
-                                    Leaning_column=False,
-                                    Floor_to_Roof_load_ratio=1,
-                                    Leaning_Column_load_ratio=0,
-                                    support=support
+                            # Distribute every complete combination among MPI ranks
+                            if task_count % n_process == pid:
+                                print(
+                                    f"Rank {pid}: task {task_count}, "
+                                    f"material={material}, "
+                                    f"axis={bending_axis}, "
+                                    f"stories={no_of_story}, "
+                                    f"section={column_section_name}, "
+                                    f"height={story_height}"
                                 )
-                            )
 
-                            write_interaction_results_to_json_file(
-                                frame_list=[frame_name],
-                                analysis_list=Analysis_type,
-                                theta_list=theta_list,
-                                proportional=False,
-                                step_size_V=step_size_V,
-                                step_size_L=step_size_L,
-                                tolerance_V=tolerance_V,
-                                tolerance_L=tolerance_L,
-                                iterations=iterations,
-                                calculate_del2_over_del1=False,
-                            )
+                                frame_name = (
+                                    check_and_create_new_entries_in_column_config_file(
+                                        column_section_name,
+                                        story_height,
+                                        no_of_story,
+                                        bending_axis,
+                                        material,
+                                        Leaning_column=Leaning_column,
+                                        Floor_to_Roof_load_ratio=1,
+                                        Leaning_Column_load_ratio=leaning_column_load_ratio,
+                                        support=support
+                                    )
+                                )
 
-                        task_count += 1
+                                write_interaction_results_to_json_file(
+                                    frame_list=[frame_name],
+                                    analysis_list=Analysis_type,
+                                    theta_list=theta_list,
+                                    proportional=False,
+                                    step_size_V=step_size_V,
+                                    step_size_L=step_size_L,
+                                    tolerance_V=tolerance_V,
+                                    tolerance_L=tolerance_L,
+                                    iterations=iterations,
+                                    calculate_del2_over_del1=False,
+                                )
+
+                            task_count += 1
 

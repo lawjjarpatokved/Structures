@@ -17,6 +17,9 @@ class MFColumn_2D(Structures_2D):
                 "common": "W27X84"
             }
         }
+        #Remove any duplicates if existing. This can happen when calling rebuild with overrides.
+        for key in ("width_of_bay", "no_of_elements_beam", "beam_section"):
+            kwargs.pop(key, None)   
         kwargs["column_only_model"] = True 
         super().__init__(width_of_bay,storey_height,
                 no_of_elements_column, no_of_elements_beam,

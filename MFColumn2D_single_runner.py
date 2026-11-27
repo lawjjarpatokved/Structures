@@ -13,14 +13,14 @@ json_wind_dirn_path="wind_load_dirn_data.json"
 
 
 column_section_name='W8X31'
-slenderness_ratios=50
+slenderness_ratios=110
 bending_axes='x'
 story_heights=get_storey_height_list_for_a_section(column_section_name,bending_axes,slenderness_ratios)
-no_of_stories=1
+no_of_stories=3
 support='f'
 Analysis_type='GMNIA'
 Material='50_ksi'  # Options: '36_ksi', '50_ksi'
-Leaning_column_load_ratio=0.0001
+Leaning_column_load_ratio=1
 
 '''
 This function writes a new entry in the Frame_info dictionary in column_config.py if the entry does not already exist.
@@ -49,10 +49,6 @@ frame_key=str( frame_name)
 Frame_dict=Frame_Info[frame_key]
 Frame_details=convert_dict_items_to_class_attributes(Frame_dict)
 
-print(Frame_details.column_section)
-print(Frame_details.load_comb_multipliers)
-print(Frame_details.D_floor_intensity)
-
 
 
 '''
@@ -61,8 +57,6 @@ This will print the values that we have in the Frame_info dictionary
 '''
 Analysis_dict=Analysis_Info[str(Analysis_type)]
 Analysis_details=convert_dict_items_to_class_attributes(Analysis_dict)
-print(Analysis_details.Residual_Stress)
-print(Analysis_details.Second_order_effects)
 
 
 '''
@@ -86,7 +80,7 @@ wind_load_dirn=wind_data[frame_key]["wind_load_dirn"]
 initial_out_of_straightness_dirn=wind_data[frame_key]["initial_out_of_straightness_dirn"]
 print(wind_load_dirn)
 print(initial_out_of_straightness_dirn)
-
+input()
 
 
 '''
@@ -126,13 +120,14 @@ Frame=MFColumn_2D(Frame_details.story_height, Frame_details.column_no_of_ele,
                     wind_load_same_for_all_h=False)
 
 
-
+Frame.wind_load_dirn=None
 if Frame.wind_load_dirn is None:
         calculated_wind_load_dirn=Frame.get_lateral_loading_direction()   
         wind_data[frame_key]["wind_load_dirn"]=calculated_wind_load_dirn
         wind_data[frame_key]["wind_load_dirn_source"] = "analysis"
         save_wind_dirn_data(data=wind_data,json_wind_dirn_path=json_wind_dirn_path)
 
+input()
 
 if Frame.initial_out_of_straightness_dirn is None:
         calculated_initial_out_of_straightness_dirn=Frame.get_initial_out_of_straightness_direction()   

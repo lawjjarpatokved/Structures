@@ -936,7 +936,7 @@ class Structures_2D:
                 for node in loaded_nodes:
                     coords = ops.nodeCoord(node)
                     H = ops.nodeCoord(loaded_nodes[0])[1]
-                    wind_load=self.Base_Wind_load*coords[1]/H
+                    wind_load=self.Base_Wind_load*coords[1]/H ### Full Base Wind Load is applied at the top
                     ops.load(node, lateral_load_scale * wind_load * self.W_multiplier, 0, 0.0)
 
 
@@ -953,7 +953,7 @@ class Structures_2D:
                 for node in loaded_nodes:
                     coords = ops.nodeCoord(node)
                     H = ops.nodeCoord(loaded_nodes[0])[1]
-                    wind_load=self.Base_Wind_load*coords[1]/H
+                    wind_load=self.Base_Wind_load*coords[1]/H  ### Full Base Wind Load is applied at the top
                     ops.load(node, -lateral_load_scale *wind_load * self.W_multiplier, 0, 0.0)
 
 
@@ -1143,11 +1143,11 @@ class Structures_2D:
         # Create output folder
         os.makedirs(os.path.join("Column_Results/Analysis_History", self.Frame_id), exist_ok=True)
 
-        ops.constraints('Plain')
-        # ops.constraints('Transformation')
+        # ops.constraints('Plain')
+        ops.constraints('Transformation')
         ops.numberer('RCM')
         ops.system('UmfPack')
-        ops.test('NormUnbalance', 1e-8, 10,analysis_msg)
+        ops.test('NormDispIncr', 1e-8, 10,analysis_msg)
         ops.algorithm('Newton')
         ops.integrator('LoadControl',1/num_steps_LCA) 
         ops.analysis('Static')
@@ -1191,36 +1191,40 @@ class Structures_2D:
 
     def get_lateral_loading_direction(self):
         print('I am inside get_lateral_loading_direction method')
-        # input()
-        # if self.geometric_imperfection_ratio>0:
-        #     self.wind_load_dirn='right'
-        # elif self.geometric_imperfection_ratio<0:
-        #     self.wind_load_dirn='left'
-        # else:
         if self.wind_load_dirn is None:
-            Dummy_Frame=self.rebuild_with_overrides(Second_order_effects=True,
+            Dummy_Frame_right=self.rebuild_with_overrides(Second_order_effects=True,
                                                         Residual_Stress=False,
                                                         Elastic_analysis=True,
                                                         stiffness_reduction=0.8,
                                                         strength_reduction=1,
-                                                        Geometric_Imperfection=False,
+                                                        Geometric_Imperfection=True,
                                                         geometric_imperfection_ratio=1/500,
                                                         Notional_load=False)
-            Dummy_Frame.generate_Nodes_and_Element_Connectivity()
-            Dummy_Frame.build_ops_model()
-            _,dummy_results,_=Dummy_Frame.run_load_controlled_anlaysis(lateral_load_scale=0.001,vertical_load_scale=0.1,plot=False)
-            # if dummy_results.lowest_eigenvalue[-1]<0:
-            #     displacement_to_check=dummy_results.control_node_displacement[-2]
-            # else:
-            displacement_to_check=dummy_results.control_node_displacement[-1]
-
-            print(dummy_results.control_node_displacement)
-            print(dummy_results.lowest_eigenvalue)
+            Dummy_Frame_right.generate_Nodes_and_Element_Connectivity()
+            Dummy_Frame_right.build_ops_model()
+            dummy_results_right,fail_during_LCA=Dummy_Frame_right.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,control_dir='V',
+            lateral_load_scale=0,vertical_load_scale=1,analysis='proportional_limit_point',tolerance=1e-5,iterations=10)
             
-            if displacement_to_check>=0:
-                self.wind_load_dirn='right'
-            else:
+            
+
+
+            Dummy_Frame_left=self.rebuild_with_overrides(Second_order_effects=True,
+                                                        Residual_Stress=False,
+                                                        Elastic_analysis=True,
+                                                        stiffness_reduction=0.8,
+                                                        strength_reduction=1,
+                                                        Geometric_Imperfection=True,
+                                                        geometric_imperfection_ratio=-1/500,
+                                                        Notional_load=False)
+            Dummy_Frame_left.generate_Nodes_and_Element_Connectivity()
+            Dummy_Frame_left.build_ops_model()
+            dummy_results_left,fail_during_LCA=Dummy_Frame_left.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,control_dir='V',
+            lateral_load_scale=0,vertical_load_scale=1,analysis='proportional_limit_point',tolerance=1e-5,iterations=10)
+
+            if dummy_results_right.maximum_load_ratio_at_limit_point>dummy_results_left.maximum_load_ratio_at_limit_point:
                 self.wind_load_dirn='left'
+            else:
+                self.wind_load_dirn='right'
             ops.wipe()
 
         return self.wind_load_dirn  
@@ -1242,13 +1246,6 @@ class Structures_2D:
             Dummy_Frame_right.generate_Nodes_and_Element_Connectivity()
             Dummy_Frame_right.create_distorted_nodes_and_element_connectivity()
             Dummy_Frame_right.build_ops_model()
-            
-
-
-
-            # opsv.plot_model()
-            # opsv.plot_load()
-            # Dummy_Frame_right.plot_model()
             
 
             dummy_results_right,fail_during_LCA =Dummy_Frame_right.run_displacement_controlled_analysis(target_disp=1,steps=1000,plot_defo=False,num_steps_LCA=50, 
@@ -1273,12 +1270,7 @@ class Structures_2D:
             Dummy_Frame_left.generate_Nodes_and_Element_Connectivity()
             Dummy_Frame_left.create_distorted_nodes_and_element_connectivity()
             Dummy_Frame_left.build_ops_model()
-
-            # opsv.plot_model()
-            # opsv.plot_load()
-            # Dummy_Frame_left.plot_model()
-
-            
+  
             dummy_results_left,fail_during_LCA =Dummy_Frame_left.run_displacement_controlled_analysis(target_disp=1,steps=1000,plot_defo=False,num_steps_LCA=50, 
                                                       analysis='proportional_limit_point',
                                                       vertical_load_scale=1,
@@ -1762,7 +1754,7 @@ class Structures_2D:
                     if Structures_2D.print_ops_status:
                         print('Trying KrylovNewton and Greater Tolerance')
                     ops.algorithm('KrylovNewton')
-                    ops.test('NormUnbalance', tol*100, iter,analysis_msg)
+                    ops.test('NormDispIncr', tol*100, iter,analysis_msg)
                     ok = ops.analyze(1)
                     if ok == 0:
                         if Structures_2D.print_ops_status:
@@ -1772,7 +1764,7 @@ class Structures_2D:
                     # Reset analysis options
                     print(f'Displacement controlled analysis step {i-1} PASSED')
                     ops.algorithm('RaphsonNewton')
-                    ops.test('NormUnbalance', tol, iter,analysis_msg)
+                    ops.test('NormDispIncr', tol, iter,analysis_msg)
                     ops.integrator('DisplacementControl', control_node, control_dof, dU)
                 else:
                     print('Analysis Failed')
@@ -1920,7 +1912,7 @@ class Structures_2D:
             ops.pattern('Plain',self.load_pattern_counter+1, self.load_timeseries_counter+1)
             self.add_lateral_wind_loads(lateral_load_scale=lateral_load_scale)
             ops.algorithm('RaphsonNewton')
-            ops.test('NormUnbalance', tol, iter,analysis_msg)
+            ops.test('NormDispIncr', tol, iter,analysis_msg)
             ops.integrator('DisplacementControl', control_node, control_dof, dU)
 
             record()
@@ -1990,7 +1982,7 @@ class Structures_2D:
                     if Structures_2D.print_ops_status:
                         print('Trying KrylovNewton and Greater Tolerance')
                     ops.algorithm('KrylovNewton')
-                    ops.test('NormUnbalance', tol*100, iter,analysis_msg)
+                    ops.test('NormDispIncr', tol*100, iter,analysis_msg)
                     ok = ops.analyze(1)
                     if ok == 0:
                         if Structures_2D.print_ops_status:
@@ -2000,7 +1992,7 @@ class Structures_2D:
                     # Reset analysis options
                     print(f'Displacement controlled analysis step {i-1} PASSED')
                     ops.algorithm('RaphsonNewton')
-                    ops.test('NormUnbalance', tol, iter,analysis_msg)
+                    ops.test('NormDispIncr', tol, iter,analysis_msg)
                     ops.integrator('DisplacementControl', control_node, control_dof, dU)
                 else:
                     print('Analysis Failed in Displacement Controlled Loading in Non Proportional Analysis')
@@ -2051,7 +2043,6 @@ class Structures_2D:
                 print("opsvis not available for deformation plotting.")
 
         return results,fail_during_LCA
-
 
 
     def save_moments_by_member(self, filename='max_member_moments.csv'):
