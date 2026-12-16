@@ -23,7 +23,7 @@ from Materials_config import Material_Info
 import ast
 from pprint import pformat
 import matplotlib as mpl
-# mpl.use("TkAgg")
+mpl.use("TkAgg")
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
@@ -240,7 +240,7 @@ def _save_frame_info_to_config():
 
 def  check_and_create_new_entries_in_column_config_file(
     column_section_name,
-    slenderness_ratio,
+    story_height,
     no_of_stories,
     bending_axes,
     Material_type,
@@ -270,19 +270,14 @@ def  check_and_create_new_entries_in_column_config_file(
     if Leaning_column:
         code = (
             f"LCLR_{Leaning_Column_load_ratio}_{column_section_name}_{bending_axes}_"
-            f"{no_of_stories}_SR_{slenderness_ratio}_{Material_type}_support_{support}_FtR{Floor_to_Roof_load_ratio}"
+            f"{no_of_stories}_{story_height}_{Material_type}_support_{support}_FtR{Floor_to_Roof_load_ratio}"
         )
     else:
         code = (
             f"{column_section_name}_{bending_axes}_"
-            f"{no_of_stories}_SR_{slenderness_ratio}_{Material_type}_support_{support}_FtR{Floor_to_Roof_load_ratio}"
+            f"{no_of_stories}_{story_height}_{Material_type}_support_{support}_FtR{Floor_to_Roof_load_ratio}"
         )
 
-    if bending_axes == "x":
-        r = wide_flange_database[column_section_name]["rx"] * inch
-    elif bending_axes == "y":
-        r = wide_flange_database[column_section_name]["ry"] * inch
-    story_height=round(float(slenderness_ratio*r),3)
     config = {
         "Frame_id": code,
         "story_height": [story_height] * no_of_stories,
@@ -576,14 +571,7 @@ def update_or_create_json(
         f"JSON file '{file_path}' updated successfully."
     )
 
-def equally_spaced_thetas(interaction_curve, no_of_points=50):
-    """Angles (degrees) of points on the interaction diagram that are equally spaced in ALR_V, from 0 to the largest ALR_V."""
-    ALR_V_values = np.linspace(0, max(interaction_curve.idy), no_of_points)
-    theta_list = []
-    for ALR_V in ALR_V_values:
-        ALR_H = interaction_curve.find_x_given_y(float(ALR_V), '+')  # the class takes one y value at a time
-        theta_list.append(float(np.degrees(np.arctan2(ALR_V, ALR_H))))
-    return theta_list
+
 
 def my_scatter_plot(data_df, x_col, y_col, hover_data=None, xlabel=None, ylabel=None, title='Interactive Scatter Plot'):
 
@@ -1312,91 +1300,121 @@ def plot_Dmax_error_vs_Radial_Error(json_file_path,benchmark_analysis,test_analy
         plt.grid(True)
         plt.show()
 
-def equally_spaced_thetas(interaction_curve, no_of_points=50):
-    """Angles (degrees) of points on the interaction diagram that are equally spaced in ALR_V, from 0 to the largest ALR_V."""
-    ALR_V_values = np.linspace(0, max(interaction_curve.idy), no_of_points)
-    theta_list = []
-    for ALR_V in ALR_V_values:
-        ALR_H = interaction_curve.find_x_given_y(float(ALR_V), '+')  # the class takes one y value at a time
-        theta_list.append(float(np.degrees(np.arctan2(ALR_V, ALR_H))))
-    return theta_list
-
-
-def compute_del2_over_del1(file_path, no_of_points=90, analysis_types_list=None):
-    """Compute del2/del1 for the analyses in one JSON file, and save the results in that file.
-    The points are equally spaced in ALR_V on each analysis's own interaction diagram (Original_ALR_H, Original_ALR_V)."""
+def compute_del2_over_del1(json_file_path,theta_list,analysis_types_list=None):
     from MFColumn2D import MFColumn_2D
-    file_path = Path(file_path)
-    with open(file_path, "r", encoding="utf-8") as file:
-        content = json.load(file)
-    data = content.get("data", {})
+    Folder = Path(json_file_path)
+    if not Folder.exists():
+        raise FileNotFoundError(f"The specified path does not exist: {Folder}")
+    if not Folder.is_dir():
+        raise NotADirectoryError(f"The specified path is not a directory: {Folder}")
+    json_files = sorted(
+        file_path
+        for file_path in Folder.iterdir()
+        if file_path.is_file() and file_path.suffix.lower() == ".json"
+    )
+    if not json_files:
+        print(f"No JSON files were found in: {Folder}")
+        return []
 
     alr_h_key = "Original_ALR_H"
     alr_v_key = "Original_ALR_V"
 
-    # Analyses to compute: the ones asked for, or every analysis in the file if none are given
-    analyses = analysis_types_list
-    if analyses is None:
-        analyses = [key for key, value in content.items() if key != "data" and isinstance(value, dict)]
-    if not analyses:
-        raise ValueError(f"No analyses were found in {file_path.name}")
+    for file_number, file_path in enumerate(json_files, start=1):
+        try:
+            with open(file_path, "r", encoding="utf-8") as file:
+                content = json.load(file)
+        except json.JSONDecodeError as error:
+            print(f"Skipping invalid JSON file {file_path.name}: {error}")
+            continue
+        except OSError as error:
+            print(f"Could not read {file_path.name}: {error}")
+            continue
 
-    for analysis_index, analysis in enumerate(analyses):
-        #### Stop if this analysis or its interaction diagram is missing ####
-        if analysis not in content:
-            raise ValueError(f"Analysis '{analysis}' is not in {file_path.name}")
-        analysis_data = content[analysis]
+        data = content.get("data", {})
 
-        if alr_h_key not in analysis_data or alr_v_key not in analysis_data:
-            raise ValueError(f"Analysis '{analysis}' in {file_path.name} has no {alr_h_key} or {alr_v_key}")
 
-        ALR_H = analysis_data[alr_h_key]
-        ALR_V = analysis_data[alr_v_key]
+        analyses = [
+            key
+            for key, value in content.items()
+            if key != "data" and isinstance(value, dict)
+        ]
 
-        if not ALR_H or not ALR_V:  # None or empty
-            raise ValueError(f"Analysis '{analysis}' in {file_path.name}: {alr_h_key} or {alr_v_key} is None or empty")
+        if not analyses:
+            print(f"Skipping {file_path.name}: no analyses were found.")
+            continue
 
-        if len(ALR_H) != len(ALR_V):
-            raise ValueError(f"Analysis '{analysis}' in {file_path.name}: {alr_h_key} and {alr_v_key} have different lengths")
+        for analysis_index, analysis in enumerate(analyses):
+            matches_filter = (analysis_types_list is None or analysis in analysis_types_list)
 
-        interaction_curve = InteractionDiagram2d(ALR_H, ALR_V)
+            if not matches_filter:
+                continue
+            analysis_data = content[analysis]
 
-        # Angles of points equally spaced in ALR_V on this analysis's own interaction diagram
-        theta_list = equally_spaced_thetas(interaction_curve, no_of_points)
+            if alr_h_key not in analysis_data or alr_v_key not in analysis_data:
+                print(
+                    f"Skipping analysis '{analysis}' in {file_path.name}: "
+                    f"missing {alr_h_key} or {alr_v_key}."
+                )
+                continue
 
-        results={
-                'Theta':[],
-                'ALR_H':[],
-                'ALR_V':[],
-                'del2_over_del1':[]
-                }
-        Material_dict=Material_Info[data['Steel_Grade']]
-        Material_details=convert_dict_items_to_class_attributes(Material_dict)
-        Steel=Steel_Material(mat_tag=2,E=Material_details.E,Fy=Material_details.Fy)
-        data['Material_obj']= Steel
-        Frame = MFColumn_2D.from_dict(data)
-        print(Frame.P_M_M_interaction_limit)   
-                 
-        for theta in theta_list:
-            pathX, pathY = ((0, 0), (0, 1)) if theta == 90 else ((0, 1), (0, math.tan(math.radians(theta))))
-            pt = interaction_curve.find_intersection(pathX, pathY)
-            vertical_load_scale = pt[1] if pt is not None else None
-            if vertical_load_scale==0:
-                ult_lat_load_for_V0=pt[0]
-                no_of_digits = len(str(int(abs(ult_lat_load_for_V0)))) if ult_lat_load_for_V0!=0 else 1  ## add small lateral load for pure axial case
-            lateral_load_scale = ult_lat_load_for_V0*(10**(-no_of_digits - 2)) if pt[0]<10e-6 else pt[0] if pt is not None else None
+            ALR_H = analysis_data[alr_h_key]
+            ALR_V = analysis_data[alr_v_key]
 
-            del2_over_del1=Frame.get_del2_over_del1(vertical_load_scale=vertical_load_scale, lateral_load_scale=lateral_load_scale)
-            results['Theta'].append(theta)
-            results['ALR_H'].append(pt[0] if pt is not None else None)
-            results['ALR_V'].append(pt[1] if pt is not None else None)
-            results['del2_over_del1'].append(del2_over_del1)
+            if ALR_H is None or ALR_V is None:
+                print(
+                    f"Skipping analysis '{analysis}' in {file_path.name}: "
+                    "interaction data are None."
+                )
+                continue
 
-        updated_analysis_data = analysis_data.copy()
-        updated_analysis_data["del2_over_del1_results"] = results
+            if len(ALR_H) == 0 or len(ALR_V) == 0:
+                print(
+                    f"Skipping analysis '{analysis}' in {file_path.name}: "
+                    "interaction data are empty."
+                )
+                continue
 
-        Results = {analysis: updated_analysis_data}
-        update_or_create_json(file_path, Results)
+            if len(ALR_H) != len(ALR_V):
+                print(
+                    f"Skipping analysis '{analysis}' in {file_path.name}: "
+                    "ALR_H and ALR_V have different lengths."
+                )
+                continue
+
+            interaction_curve = InteractionDiagram2d(ALR_H, ALR_V)
+
+            results={
+                    'Theta':[],
+                    'ALR_H':[],
+                    'ALR_V':[],
+                    'del2_over_del1':[]
+                    }
+            
+            for theta in theta_list:
+                pathX, pathY = ((0, 0), (0, 1)) if theta == 90 else ((0, 1), (0, math.tan(math.radians(theta))))
+                pt = interaction_curve.find_intersection(pathX, pathY)
+                vertical_load_scale = pt[1] if pt is not None else None
+                if vertical_load_scale==0:
+                    ult_lat_load_for_V0=pt[0]
+                    no_of_digits = len(str(int(abs(ult_lat_load_for_V0)))) if ult_lat_load_for_V0!=0 else 1
+                lateral_load_scale = ult_lat_load_for_V0*(10**(-no_of_digits - 2)) if pt[0]<10e-6 else pt[0] if pt is not None else None
+                Material_dict=Material_Info[data['Steel_Grade']]
+                Material_details=convert_dict_items_to_class_attributes(Material_dict)
+                Steel=Steel_Material(mat_tag=2,E=Material_details.E,Fy=Material_details.Fy)
+                data['Material_obj']= Steel
+                Frame = MFColumn_2D.from_dict(data)
+                print(Frame.P_M_M_interaction_limit)
+                del2_over_del1=Frame.get_del2_over_del1(vertical_load_scale=vertical_load_scale, lateral_load_scale=lateral_load_scale)
+                results['Theta'].append(theta)
+                results['ALR_H'].append(pt[0] if pt is not None else None)
+                results['ALR_V'].append(pt[1] if pt is not None else None)
+                results['del2_over_del1'].append(del2_over_del1)
+
+            updated_analysis_data = analysis_data.copy()
+            updated_analysis_data["del2_over_del1_results"] = results
+
+            Results = {analysis: updated_analysis_data}
+            update_or_create_json(file_path, Results)
 
             
 def plot_error_vs_del2_over_del1(json_file_path, analysis_types, cap=3,
