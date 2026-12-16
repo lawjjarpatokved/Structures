@@ -797,7 +797,8 @@ class Structures_2D:
                 section_obj,
                 Fy=section_obj.Fy,
                 E=section_obj.E,
-                L=L
+                L=L,
+                neglect_local_buckling=True
             )
             setattr(self, member_name, member_obj)
 
@@ -1356,7 +1357,6 @@ class Structures_2D:
         print('del2_over_del1',del2_over_del1)
         
         return max(del2_over_del1)
-
 
     def run_displacement_controlled_analysis(self, target_disp=1, steps=10000, plot_defo=False,**kwargs):
         """
@@ -2043,7 +2043,6 @@ class Structures_2D:
                 print("opsvis not available for deformation plotting.")
 
         return results,fail_during_LCA
-
 
     def save_moments_by_member(self, filename='max_member_moments.csv'):
         os.makedirs(self.Frame_id, exist_ok=True)
