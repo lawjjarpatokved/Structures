@@ -10,7 +10,7 @@
 *.png
 *.json
 *.pdf
-*.svg
+*.svg 
 Columns_config.py
 Column_Results/interaction_results.csv
 Column_Results/interaction_results.csv
