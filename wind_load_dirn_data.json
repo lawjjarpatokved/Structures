@@ -190,5 +190,59 @@
         "wind_load_dirn_source": "analysis",
         "initial_out_of_straightness_dirn": "right",
         "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_1_W8X31_x_3_9.695_50_ksi_support_f_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "left",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_1_W8X31_x_1_9.695_50_ksi_support_f_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "left",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_1_W8X31_x_3_2.644_50_ksi_support_f_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_1_W8X31_x_1_2.644_50_ksi_support_f_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_1_W8X31_x_1_3.966_50_ksi_support_f_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "Frame_9": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_0_W14X311_x_1_5.243_50_ksi_support_p_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_0_W14X311_x_1_8.738_50_ksi_support_p_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
+    },
+    "LCLR_0_W14X311_x_1_6.99_50_ksi_support_p_FtR1": {
+        "wind_load_dirn": "right",
+        "wind_load_dirn_source": "analysis",
+        "initial_out_of_straightness_dirn": "right",
+        "initial_out_of_straightness_dirn_source": "analysis"
     }
 }

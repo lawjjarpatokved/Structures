@@ -162,6 +162,8 @@ class Structures_2D:
                   'P_M_M_interaction_limit':None,
                   'geometric_imperfection_ratio':1/500,
                   'initial_out_of_straightness_ratio':1/1000,
+                  'tau_b':1,
+                  'use_tau_b':False,
                   'wind_load_dirn':None,
                   'initial_out_of_straightness_dirn': None,
                   'Leaning_column':True,
@@ -491,6 +493,49 @@ class Structures_2D:
             self.column_section_tags[section] = (tag, axis)
 
         self.column_section[self.column_case] = updated_nested_dict
+    
+    def tau_b_of_element(self, element_tag):
+        """tau_b of the member that this element belongs to.
+        self.tau_b is either one number for every member (default 1), or a dictionary {member_tag: tau_b}."""
+        if not isinstance(self.tau_b, dict):
+            return self.tau_b
+        for member in self.member_list:
+            if element_tag in member[1:]:
+                return self.tau_b[member[0]]
+        raise KeyError(f"Element {element_tag} is not in any member of the frame")
+
+    def build_element_section(self, element_tag, section_name, bending_axis, mat_type, frc):
+        print("Inside build element section")
+        """Builds the section and beam integration of one element. The section and integration tags are the element tag.
+        use_tau_b=True: elastic section, so tau_b reduces only EI (AISC C2.3): EA = 0.8 E A, EI = 0.8 tau_b E I.
+        Only for elastic analysis.
+        use_tau_b=False (the default): fiber section, as in every other analysis."""
+        section_obj = self.sections[section_name]   # I_shape made in build_ops_model
+        if self.use_tau_b:
+            if not self.Elastic_analysis:
+                raise ValueError("tau_b is only for elastic analysis (Elastic_analysis=True)")
+            print('Inside_tau_b')
+            # A and I of the I_shape (AISC table values, with fillets)
+            # @todo - the fiber section has no fillets; decide which A and I to use here
+            A = section_obj.A
+            I = section_obj.Ix if bending_axis == 'x' else section_obj.Iy
+            print('tau_b')
+            self.tau_b_of_element(element_tag)
+            print(self.tau_b_of_element(element_tag))
+            ops.section('Elastic', element_tag, self.stiffness_reduction * self.Material_obj.E, A, self.tau_b_of_element(element_tag) * I)
+        else:
+            section_obj.build_ops_fiber_section(element_tag,
+                                                start_material_id=self.Material_obj.mat_tag,
+                                                mat_type=mat_type,
+                                                nfy=self.nfy, nfx=self.nfx,
+                                                frc=frc, num_regions=self.num_regions,
+                                                stiffness_reduction=self.stiffness_reduction,
+                                                strength_reduction=self.strength_reduction,
+                                                axis=bending_axis)
+            self.Material_obj.mat_tag += 2 * self.num_regions + 2
+        ops.beamIntegration("Lobatto", element_tag, element_tag, self.nip)
+        return element_tag
+
 
     def build_ops_model(self):
         ops.wipe()
@@ -541,8 +586,11 @@ class Structures_2D:
 
     
 
-        # Beams
-        for beam_section_name, beam_section_tag in self.beam_section_tags.items():
+        self.sections = {}   # {section name: I_shape}, for beams and columns
+        # Beams: one I_shape per beam section name (each element gets its own fiber section below)
+        print(self.beam_section_tags)
+        # input()
+        for beam_section_name in self.beam_section_tags:
             beam_data = WF_Database(beam_section_name)
             beam = I_shape(beam_data.d, beam_data.tw, beam_data.bf, beam_data.tf,   
                         Fy=self.Material_obj.Fy, E=self.Material_obj.E,
@@ -550,20 +598,15 @@ class Structures_2D:
                         Ix=beam_data.Ix,Zx=beam_data.Zx,Sx=beam_data.Sx,rx=beam_data.rx,
                         Iy=beam_data.Iy,Zy=beam_data.Zy,Sy=beam_data.Sy,ry=beam_data.ry,
                         J=beam_data.J,Cw=beam_data.Cw,rts=beam_data.rts,ho=beam_data.ho)
-            beam.build_ops_fiber_section(beam_section_tag,
-                                        start_material_id=self.Material_obj.mat_tag,
-                                        mat_type=mat_type,
-                                        nfy=self.nfy, nfx=self.nfx,
-                                        frc=frc,num_regions=self.num_regions,
-                                        stiffness_reduction=self.stiffness_reduction,strength_reduction=self.strength_reduction,
-                                        axis='x')
-            self.Material_obj.mat_tag += 2 * self.num_regions + 2
-            ops.beamIntegration("Lobatto", beam_section_tag, beam_section_tag, self.nip)
-            setattr(self, beam_section_name, beam) 
-            # @todo - eventually replace with beam_sections dictionary
+            self.sections[beam_section_name] = beam
 
-        # Columns
-        for column_section_name, (column_section_tag, axis) in self.column_section_tags.items():
+        print(self.sections)
+        # input()
+
+        print(self.column_section_tags)
+        # input()
+        # Columns: one I_shape per column section name (each element gets its own fiber section below)
+        for column_section_name in self.column_section_tags:
             column_data = WF_Database(column_section_name)
             column = I_shape(column_data.d, column_data.tw, column_data.bf, column_data.tf,
                             Fy=self.Material_obj.Fy, E=self.Material_obj.E,
@@ -571,17 +614,8 @@ class Structures_2D:
                             Ix=column_data.Ix, Zx=column_data.Zx, Sx=column_data.Sx, rx=column_data.rx,
                             Iy=column_data.Iy, Zy=column_data.Zy, Sy=column_data.Sy, ry=column_data.ry,
                             J=column_data.J, Cw=column_data.Cw, rts=column_data.rts, ho=column_data.ho)
-            column.build_ops_fiber_section(column_section_tag,
-                                        start_material_id=self.Material_obj.mat_tag,
-                                        mat_type=mat_type,
-                                        nfy=self.nfy, nfx=self.nfx,
-                                        frc=frc,num_regions=self.num_regions,
-                                        stiffness_reduction=self.stiffness_reduction,strength_reduction=self.strength_reduction,
-                                        axis=axis)
-            self.Material_obj.mat_tag += 2 * self.num_regions + 2
-            ops.beamIntegration("Lobatto", column_section_tag, column_section_tag, self.nip)
-            setattr(self, column_section_name, column)
-
+            self.sections[column_section_name] = column
+        print(self.sections)
 
         ########### check whether Second order effects need to be included or not ############
         if self.Second_order_effects:    
@@ -597,6 +631,9 @@ class Structures_2D:
 
         # ----- Columns -----
         for i, column_ij_node in enumerate(self.column_connectivity):
+            print('column_ij_node')
+            print(column_ij_node)
+            # input()
             
             axis, storey = find_axis_and_storey_for_columns(column_ij_node[1:])
 
@@ -625,9 +662,10 @@ class Structures_2D:
             else:
                 raise ValueError(f"Unsupported column_case: {self.column_case}. Possible issues: lowercase, spelling error.")
 
-            # Create column element
+            # Create column element, with its own section so that it can have its own tau_b
             eleTag = column_ij_node[0]
-            ops.element('forceBeamColumn', eleTag, *column_ij_node[1:3], col_and_beam_TransTag, section_tag,'-mass', 1)
+            element_section_tag = self.build_element_section(eleTag, section_name, bending_axis, mat_type, frc)
+            ops.element('forceBeamColumn', eleTag, *column_ij_node[1:3], col_and_beam_TransTag, element_section_tag,'-mass', 1)
 
             # Append section name to column entry
             self.column_connectivity[i] = column_ij_node + [section_name] +[bending_axis]+['col']
@@ -638,6 +676,10 @@ class Structures_2D:
 
         # ----- Beams -----
         for i, beam_ij_node in enumerate(self.beam_connectivity):
+            print('beam_ij_node')
+            print(beam_ij_node)
+            # input()
+            
             bay, storey = find_bay_and_storey_for_beams(beam_ij_node[1:])
 
             if self.beam_case == 'common_and_exceptions':
@@ -662,9 +704,10 @@ class Structures_2D:
             else:
                 raise ValueError(f"Unsupported beam_case: {self.beam_case}, Possible Errors: Lower case, spelling")
 
-            # Create beam element
+            # Create beam element, with its own section so that it can have its own tau_b
             eleTag = beam_ij_node[0]
-            ops.element('forceBeamColumn', eleTag, *beam_ij_node[1:3], col_and_beam_TransTag, section_tag,'-mass', 1)
+            element_section_tag = self.build_element_section(eleTag, section_name, 'x', mat_type, frc)
+            ops.element('forceBeamColumn', eleTag, *beam_ij_node[1:3], col_and_beam_TransTag, element_section_tag,'-mass', 1)
             # print(f"Defined element {eleTag} between nodes {column_ij_node[1]} and {column_ij_node[2]}")
 
             # Append section name to beam entry
@@ -730,7 +773,7 @@ class Structures_2D:
             # ele_node_j=ele[2]
             ele_section_name=ele[3]        #### str  'W8X15'
             ele_bending_axis=ele[4]        #### str  'x'
-            section_obj = getattr(self, ele_section_name)   # retrieves the I_shape instance
+            section_obj = self.sections[ele_section_name]   # retrieves the I_shape instance
             d = section_obj.d
             bf = section_obj.bf
 
@@ -790,14 +833,15 @@ class Structures_2D:
             coords_j = ops.nodeCoord(ele_node_j)
             L = math.sqrt((coords_j[0] - coords_i[0])**2 + (coords_j[1] - coords_i[1])**2)
 
-            section_obj = getattr(self, ele_section_name)
+            section_obj = self.sections[ele_section_name]
             member_name = f"member_{ele_tag}_{ele_section_name}_{ele_bending_axis}"
 
             member_obj = WideFlangeMember_AISC2022(
                 section_obj,
                 Fy=section_obj.Fy,
                 E=section_obj.E,
-                L=L
+                L=L,
+                neglect_local_buckling=True
             )
             setattr(self, member_name, member_obj)
 
@@ -1199,6 +1243,7 @@ class Structures_2D:
                                                         strength_reduction=1,
                                                         Geometric_Imperfection=True,
                                                         geometric_imperfection_ratio=1/500,
+                                                        use_tau_b=False,
                                                         Notional_load=False)
             Dummy_Frame_right.generate_Nodes_and_Element_Connectivity()
             Dummy_Frame_right.build_ops_model()
@@ -1215,6 +1260,7 @@ class Structures_2D:
                                                         strength_reduction=1,
                                                         Geometric_Imperfection=True,
                                                         geometric_imperfection_ratio=-1/500,
+                                                        use_tau_b=False,
                                                         Notional_load=False)
             Dummy_Frame_left.generate_Nodes_and_Element_Connectivity()
             Dummy_Frame_left.build_ops_model()
@@ -1241,6 +1287,7 @@ class Structures_2D:
                                                         strength_reduction=0.9,
                                                         Geometric_Imperfection=True,
                                                         initial_out_of_straightness_dirn='right',
+                                                        use_tau_b=False,
                                                         wind_load_dirn=self.wind_load_dirn,
                                                         Notional_load=False)
             Dummy_Frame_right.generate_Nodes_and_Element_Connectivity()
@@ -1265,6 +1312,7 @@ class Structures_2D:
                                                         strength_reduction=0.9,
                                                         Geometric_Imperfection=True,
                                                         initial_out_of_straightness_dirn='left',
+                                                        use_tau_b=False,
                                                         wind_load_dirn=self.wind_load_dirn,
                                                         Notional_load=False)
             Dummy_Frame_left.generate_Nodes_and_Element_Connectivity()
@@ -1299,6 +1347,7 @@ class Structures_2D:
                                                        strength_reduction=1,
                                                        Geometric_Imperfection=False,
                                                        geometric_imperfection_ratio=1/500,
+                                                       use_tau_b=False,
                                                        Notional_load=False,
                                                        wind_load_dirn=self.wind_load_dirn)
         # print(Second_order_frame.Second_order_effects)
@@ -1330,6 +1379,7 @@ class Structures_2D:
                                                        strength_reduction=1,
                                                        Geometric_Imperfection=False,
                                                        geometric_imperfection_ratio=1/500,
+                                                       use_tau_b=False,
                                                        Notional_load=False,
                                                        wind_load_dirn=self.wind_load_dirn)
         # print(First_order_frame.Second_order_effects)
@@ -1357,6 +1407,81 @@ class Structures_2D:
         
         return max(del2_over_del1)
 
+    def tau_b_at_limit_point(self, results, alpha=1.0):
+        """tau_b of every member (AISC 360-22, C2.3) from its axial force Pr at the limit point of an analysis.
+        Returns a dictionary {member_tag: tau_b} that can be passed to rebuild_with_overrides(tau_b=...)."""
+        # Axial force of every element at the limit point, interpolated between the two steps around it
+        ind, x = results.limit_point_index, results.limit_point_fraction
+        print(results.Element_Forces)
+        print(ind,x)
+        # input()
+        step = results.Element_Forces[ind]
+        print(step)
+        next_step = results.Element_Forces[ind + 1] if x > 0 else step
+        print(next_step)
+        axial_force = {ele_tag: abs(forces[0] + (next_forces[0] - forces[0]) * x)
+                       for (ele_tag, forces), (_, next_forces) in zip(step, next_step)}
+        print(axial_force)
+
+        section_of_element = {ele[0]: ele[3] for ele in self.all_element_connectivity_section_and_bending_axes_detail}
+        print(section_of_element)
+        # input()
+        tau_b = {}
+        print(self.member_list)
+        for member in self.member_list:
+            member_tag, element_tags = member[0], member[1:]
+            Pr = max(axial_force[ele_tag] for ele_tag in element_tags)     # largest axial force along the member
+            print(Pr)
+            # input()
+            section_obj = self.sections[section_of_element[element_tags[0]]]
+            Pns = section_obj.Fy * section_obj.A   
+            print(section_obj.Fy,section_obj.A)   
+            print(Pns)   
+            # input()                  # nominal Fy, nonslender section
+            ratio = alpha * Pr / Pns   #@todo now only works for LRFD
+            if ratio > 1:
+                raise ValueError(f"Member {member_tag}: alpha*Pr/Pns = {ratio:.3f} > 1, so tau_b cannot be computed")
+            tau_b[member_tag] = 1.0 if ratio <= 0.5 else 4 * ratio * (1 - ratio)
+        return tau_b
+
+    def run_with_converged_tau_b(self, tau_b_tolerance=1e-3, max_iterations=20, initial_tau_b=1, **analysis_kwargs):
+        """Repeats the displacement controlled analysis, each time with the tau_b found at the limit point of the
+        previous one, until tau_b stops changing. analysis_kwargs are passed to run_displacement_controlled_analysis.
+        Returns the results and fail_during_LCA of the last analysis, and the tau_b used in it."""
+        if not self.Elastic_analysis:
+            raise ValueError("tau_b is only for elastic analysis (Elastic_analysis=True)")
+        tau_b = initial_tau_b
+        for iteration in range(max_iterations):
+            # keep the load and imperfection directions found earlier
+            frame = self.rebuild_with_overrides(tau_b=tau_b, use_tau_b=True,
+                                                wind_load_dirn=self.wind_load_dirn,
+                                                initial_out_of_straightness_dirn=self.initial_out_of_straightness_dirn)
+            print('Residual_Stress', frame.Residual_Stress)
+            print('Elastic_analysis', frame.Elastic_analysis)
+            print('Second_order_effects', frame.Second_order_effects)
+            print('stiffness_reduction', frame.stiffness_reduction)
+            print('strength_reduction', frame.strength_reduction)
+            print('Geometric_Imperfection', frame.Geometric_Imperfection)
+            print('Notional_load', frame.Notional_load)
+            print('P_M_M_interaction_limit', frame.P_M_M_interaction_limit)
+            # input()
+            frame.generate_Nodes_and_Element_Connectivity()
+            frame.create_distorted_nodes_and_element_connectivity()
+            frame.build_ops_model()
+            results, fail_during_LCA = frame.run_displacement_controlled_analysis(**analysis_kwargs)
+            # input()
+            new_tau_b = frame.tau_b_at_limit_point(results)
+            print(new_tau_b)
+            used_tau_b = tau_b if isinstance(tau_b, dict) else {member_tag: tau_b for member_tag in new_tau_b}
+            print(used_tau_b)
+            #input()
+            change = max(abs(new_tau_b[member_tag] - used_tau_b[member_tag]) for member_tag in new_tau_b)
+            print(change)
+            if change < tau_b_tolerance:
+                return results, fail_during_LCA, used_tau_b
+            tau_b = new_tau_b
+
+        raise RuntimeError(f"tau_b did not converge in {max_iterations} iterations (last change {change:.2e})")
 
     def run_displacement_controlled_analysis(self, target_disp=1, steps=10000, plot_defo=False,**kwargs):
         """
@@ -1638,6 +1763,7 @@ class Structures_2D:
             else:
                 raise Exception('Unknown limit point')
             results.maximum_load_ratio_at_limit_point = interpolate_list(results.load_ratio, ind, x)
+            results.limit_point_index, results.limit_point_fraction = ind, x   # where the limit point is, for tau_b
             print('Line 884, Max Load Ratio',results.maximum_load_ratio_at_limit_point)
 
 
@@ -2044,7 +2170,6 @@ class Structures_2D:
 
         return results,fail_during_LCA
 
-
     def save_moments_by_member(self, filename='max_member_moments.csv'):
         os.makedirs(self.Frame_id, exist_ok=True)
         full_path = os.path.join(self.Frame_id, filename)
@@ -2083,11 +2208,12 @@ class Structures_2D:
         print(f"Saved member-level max moments (kip-in) to: {full_path}")
 
     def plot_all_fiber_section_in_the_model(self):
-        for sec_tag in self.beam_section_tags.values():
-            get_fiber_data(f'{sec_tag}',plot_fibers=True)
-
-        for sec_tag,_ in self.column_section_tags.values():
-            get_fiber_data(f'{sec_tag}',plot_fibers=True)
+        # Every element has its own section now (tag = element tag), so plot one element of each section name
+        plotted = set()
+        for ele in self.all_element_connectivity_section_and_bending_axes_detail:
+            if ele[3] not in plotted:
+                get_fiber_data(f'{ele[0]}',plot_fibers=True)
+                plotted.add(ele[3])
 
     def reset_analysis():
         """
@@ -2115,6 +2241,3 @@ class Structures_2D:
 
     def plot_deformed_shape(self):
         plot_deformed_2d(axis_equal=True,scale_factor=8)
-
-
-    

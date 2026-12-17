@@ -7,7 +7,8 @@ Analysis_Info= {
                 'strength_reduction':0.9,
                 'Geometric_Imperfection':True,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':None
+                'P_M_M_interaction_limit':None,
+                'use_tau_b':False
                 },
     'GMNA':{
                 'Residual_Stress':True,
@@ -17,7 +18,8 @@ Analysis_Info= {
                 'strength_reduction':0.9,
                 'Geometric_Imperfection':False,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':None
+                'P_M_M_interaction_limit':None,
+                'use_tau_b':False
                 },
     'GNIA':{
                 'Residual_Stress':False,
@@ -27,7 +29,8 @@ Analysis_Info= {
                 'strength_reduction':1,
                 'Geometric_Imperfection':True,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':1
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':False
                 },
     'GNA_Notional_Loads':{
                 'Residual_Stress':False,
@@ -37,7 +40,8 @@ Analysis_Info= {
                 'strength_reduction':1,
                 'Geometric_Imperfection':False,
                 'Notional_load':True,
-                'P_M_M_interaction_limit':1
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':False
                 },
     '1st_order_elastic':{
                 'Residual_Stress':False,
@@ -47,7 +51,8 @@ Analysis_Info= {
                 'strength_reduction':1,
                 'Geometric_Imperfection':False,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':1
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':False
                 },
     'GNA':{
                 'Residual_Stress':False,
@@ -57,7 +62,8 @@ Analysis_Info= {
                 'strength_reduction':1,
                 'Geometric_Imperfection':False,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':1
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':False
                 },
     'GNA_no_stiffness_reduction':{
                 'Residual_Stress':False,
@@ -67,7 +73,19 @@ Analysis_Info= {
                 'strength_reduction':1,
                 'Geometric_Imperfection':False,
                 'Notional_load':False,
-                'P_M_M_interaction_limit':1
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':False
+                },
+    'DAM':{
+                'Residual_Stress':False,
+                'Elastic_analysis':True,
+                'Second_order_effects':True,
+                'stiffness_reduction':0.8,
+                'strength_reduction':1,
+                'Geometric_Imperfection':False,
+                'Notional_load':True,
+                'P_M_M_interaction_limit':1,
+                'use_tau_b':True
                 }
 
 
