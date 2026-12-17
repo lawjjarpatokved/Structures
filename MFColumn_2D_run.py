@@ -13,7 +13,7 @@ import seaborn as sns
 from typing import List, Optional, Tuple
 import re
 from helpers import load_wind_dirn_data,save_wind_dirn_data,ensure_frame_entry_exists,convert_dict_items_to_class_attributes,Steel_Material,ft,kip,WF_Database
-from helpers import get_storey_height_list_for_a_section,save_analysis_history_figures
+from helpers import save_analysis_history_figures,equally_spaced_thetas
 import psutil
 import time
 import matplotlib.pyplot as plt
@@ -84,7 +84,7 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
         wind_data[frame_key]["wind_load_dirn"]=calculated_wind_load_dirn
         wind_data[frame_key]["wind_load_dirn_source"] = "analysis"
         save_wind_dirn_data(data=wind_data,json_wind_dirn_path=json_wind_dirn_path)
-
+    
     if Frame.initial_out_of_straightness_dirn is None:
             calculated_initial_out_of_straightness_dirn=Frame.get_initial_out_of_straightness_direction()   
             wind_data[frame_key]["initial_out_of_straightness_dirn"]=calculated_initial_out_of_straightness_dirn
@@ -891,15 +891,18 @@ def report_usage(iteration, log_file="memory_usage.txt"):
 
 def compute_results(duplicate_frame,interaction_curve,analysis, theta_list, calculate_del2_over_del1=True):
     results={
-             'Theta':[],
-             'ALR_H':[],
-             'ALR_V':[],
-             'del2_over_del1':[]
+             'Original_ALR_H': interaction_curve.idx,
+             'Original_ALR_V': interaction_curve.idy,
              }
-    results['Original_ALR_H']=interaction_curve.idx
-    results['Original_ALR_V']=interaction_curve.idy
 
-    if calculate_del2_over_del1:
+    if calculate_del2_over_del1 and analysis !='GMNIA':
+
+        del2_over_del1_results={
+                                'Theta':[],
+                                'ALR_H':[],
+                                'ALR_V':[],
+                                'del2_over_del1':[]
+                                }
 
         for theta in theta_list:
             pathX, pathY = ((0, 0), (0, 1)) if theta == 90 else ((0, 1), (0, math.tan(math.radians(theta))))
@@ -910,21 +913,22 @@ def compute_results(duplicate_frame,interaction_curve,analysis, theta_list, calc
                 no_of_digits = len(str(int(abs(ult_lat_load_for_V0)))) if ult_lat_load_for_V0!=0 else 1
             lateral_load_scale = ult_lat_load_for_V0*(10**(-no_of_digits - 2)) if pt[0]<10e-6 else pt[0] if pt is not None else None
             del2_over_del1=duplicate_frame.get_del2_over_del1(vertical_load_scale=vertical_load_scale, lateral_load_scale=lateral_load_scale)
-            results['Theta'].append(theta)
-            results['ALR_H'].append(pt[0] if pt is not None else None)
-            results['ALR_V'].append(pt[1] if pt is not None else None)
-            results['del2_over_del1'].append(del2_over_del1)
+            del2_over_del1_results['Theta'].append(theta)
+            del2_over_del1_results['ALR_H'].append(pt[0] if pt is not None else None)
+            del2_over_del1_results['ALR_V'].append(pt[1] if pt is not None else None)
+            del2_over_del1_results['del2_over_del1'].append(del2_over_del1)
+
+        # Saved in their own entry, the same way as compute_del2_over_del1, so every file has the same layout
+        results['del2_over_del1_results']=del2_over_del1_results
 
     return results
 
 def write_interaction_results_to_json_file(
     frame_list,
     analysis_list,
-    theta_list,
     iterations,
     calculate_del2_over_del1=True,
     proportional: bool = False,
-    theta_round: int = 6,
     step_size_V=1000,
     step_size_L=100,
     tolerance_V=1e-8,
@@ -937,8 +941,6 @@ def write_interaction_results_to_json_file(
     that contains the detials of the configuration.
     """
 
-    # Normalize theta list for stable matching
-    theta_list = [round(float(t), theta_round) for t in theta_list] 
 
     for i,frame in enumerate(frame_list):
         frame = str(frame)
@@ -982,21 +984,17 @@ def write_interaction_results_to_json_file(
         for analysis in analysis_list:
             ALR_H, ALR_V,exit_message = curves[analysis]
             interaction_curve=InteractionDiagram2d(ALR_H, ALR_V)
-            # interaction_curve.plot()
-            # plt.legend()
-            # plt.title(f'Interaction Diagram for Frame {frame}')
-            # plt.xlabel('ALR_H')
-            # plt.ylabel('ALR_V')
-            # plt.grid()
+            del2_theta_list = equally_spaced_thetas(interaction_curve, no_of_points=90)
             interaction_diagram_save_path=os.path.join("Column_Results/Analysis_History", f"{frame}")
             os.makedirs(interaction_diagram_save_path, exist_ok=True)
             # plt.savefig(os.path.join(interaction_diagram_save_path, f'interaction_diagram_before_writing_to_file_{analysis}_{frame}.png'))
             # plt.close()
             
-            results = compute_results(duplicate_frame,interaction_curve,analysis,theta_list,calculate_del2_over_del1=calculate_del2_over_del1)
+            
+            results = compute_results(duplicate_frame,interaction_curve,analysis,del2_theta_list,calculate_del2_over_del1=calculate_del2_over_del1)
             results["exit_message"]=exit_message
             original_results={"Original_ALR_H":ALR_H,
-                              "Original_ALR_V":ALR_V}
+                            "Original_ALR_V":ALR_V}
             Original={f"{analysis}": original_results}
             Results = {f"{analysis}": results}
             # update_or_create_json(file_path,Original)
@@ -1025,29 +1023,29 @@ if __name__ == "__main__":
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
+    column_section_names=['W14X311']
 
 
     slenderness_ratios = np.arange(120)
-    slenderness_ratios = [110,120,130]
-    
-    No_of_stories=[1]
+    slenderness_ratios = [10,20,30,40,50,60,70,80,90,100]
+    No_of_stories=[2,4,6]
     
     bending_axes=['x','y']
-    # bending_axes=['x']
+    
+
 
     Analysis_type= [  'GMNIA','GNA','GNA_Notional_Loads']  
     Analysis_type= [ 'GMNIA','GNA_Notional_Loads', 'GNA_no_stiffness_reduction']  
-    Analysis_type= [ 'GMNIA','GNA','GNA_Notional_Loads']  
-    # Analysis_type= [ 'GNA']
+    Analysis_type= [  'GMNIA','GNA','GNA_Notional_Loads']   
+    
     Material_type=["50_ksi"]
 
     supports=['f','p']
-    # supports=['p']
+    
 
     Leaning_column=True
     Leaning_column_load_ratios=[0]
 
-    theta_list = np.linspace(0, 90,91) 
 
 task_count = 0
 for support in supports:
@@ -1056,19 +1054,8 @@ for support in supports:
             for no_of_story in No_of_stories:
                 for leaning_column_load_ratio in Leaning_column_load_ratios:
                     for column_section_name in column_section_names:
-
-                        story_heights = get_storey_height_list_for_a_section(
-                            column_section_name,
-                            bending_axis,
-                            slenderness_ratios,
-                        )
-
-                        print(story_heights)
-
-
-
-                        for story_height in story_heights:
-                            story_height = round(float(story_height), 3)
+                        for SR in slenderness_ratios:
+        
 
                             # Distribute every complete combination among MPI ranks
                             if task_count % n_process == pid:
@@ -1078,13 +1065,13 @@ for support in supports:
                                     f"axis={bending_axis}, "
                                     f"stories={no_of_story}, "
                                     f"section={column_section_name}, "
-                                    f"height={story_height}"
+                                    f"SR={slenderness_ratios}"
                                 )
 
                                 frame_name = (
                                     check_and_create_new_entries_in_column_config_file(
                                         column_section_name,
-                                        story_height,
+                                        SR,
                                         no_of_story,
                                         bending_axis,
                                         material,
@@ -1098,14 +1085,13 @@ for support in supports:
                                 write_interaction_results_to_json_file(
                                     frame_list=[frame_name],
                                     analysis_list=Analysis_type,
-                                    theta_list=theta_list,
                                     proportional=False,
                                     step_size_V=step_size_V,
                                     step_size_L=step_size_L,
                                     tolerance_V=tolerance_V,
                                     tolerance_L=tolerance_L,
                                     iterations=iterations,
-                                    calculate_del2_over_del1=False,
+                                    calculate_del2_over_del1=True,
                                 )
 
                             task_count += 1
