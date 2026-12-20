@@ -66,6 +66,7 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
                         Notional_load=Analysis_details.Notional_load,
                         Geometric_Imperfection=Analysis_details.Geometric_Imperfection,
                         P_M_M_interaction_limit=Analysis_details.P_M_M_interaction_limit,
+                        use_tau_b=Analysis_details.use_tau_b,
                         geometric_imperfection_ratio=Frame_details.geometric_imperfection_ratio,
                         initial_out_of_straightness_ratio=Frame_details.initial_out_of_straightness_ratio,
                         nip=3,
@@ -96,8 +97,14 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
     Frame.build_ops_model()
     # steps=step_size if lateral_load_scale==0 else 1000
     steps=step_size
-    results,fail_during_LCA=Frame.run_displacement_controlled_analysis(target_disp=1,steps=steps,plot_defo=False,control_dir=control_dir,
-                lateral_load_scale=lateral_load_scale,vertical_load_scale=vertical_load_scale,analysis=ops_anlaysis,tolerance=tolerance,iterations=iterations)
+    analysis_settings=dict(target_disp=1,steps=steps,plot_defo=False,control_dir=control_dir,
+                           lateral_load_scale=lateral_load_scale,vertical_load_scale=vertical_load_scale,
+                           analysis=ops_anlaysis,tolerance=tolerance,iterations=iterations)
+    if Frame.use_tau_b:
+        results,fail_during_LCA,tau_b=Frame.run_with_converged_tau_b(**analysis_settings)
+        results.tau_b=tau_b     # converged tau_b of each member, {member_tag: tau_b}
+    else:
+        results,fail_during_LCA=Frame.run_displacement_controlled_analysis(**analysis_settings)
     
     # Get all attributes and their values as a dictionary
     attributes_dict = {
@@ -1027,20 +1034,22 @@ if __name__ == "__main__":
 
 
     slenderness_ratios = np.arange(120)
-    slenderness_ratios = [10,20,30,40,50,60,70,80,90,100]
-    No_of_stories=[2,4,6]
+    slenderness_ratios = [30]
+    No_of_stories=[1]
     
     bending_axes=['x','y']
+    bending_axes=['x']
     
 
 
     Analysis_type= [  'GMNIA','GNA','GNA_Notional_Loads']  
     Analysis_type= [ 'GMNIA','GNA_Notional_Loads', 'GNA_no_stiffness_reduction']  
-    Analysis_type= [  'GMNIA','GNA','GNA_Notional_Loads']   
+    Analysis_type= [  'DAM']   
     
     Material_type=["50_ksi"]
 
     supports=['f','p']
+    supports=['p']
     
 
     Leaning_column=True
@@ -1065,7 +1074,7 @@ for support in supports:
                                     f"axis={bending_axis}, "
                                     f"stories={no_of_story}, "
                                     f"section={column_section_name}, "
-                                    f"SR={slenderness_ratios}"
+                                    f"SR={SR}"
                                 )
 
                                 frame_name = (
