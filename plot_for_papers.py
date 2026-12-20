@@ -24,10 +24,12 @@ from scipy.interpolate import griddata
 import pandas as pd
 from libdenavit.section.database.aisc import wide_flange_database as wide_flange_database
 import plotly.express as px
-import plotly.graph_objects as go
+from Materials_config import Material_Info
 from matplotlib.colors import ListedColormap, BoundaryNorm
 from matplotlib.patches import Patch
-
+from matplotlib.ticker import MultipleLocator
+import itertools
+from helpers import equally_spaced_thetas
 
 SSRC_STYLE = {
     "font.family": "sans-serif",
@@ -52,8 +54,32 @@ SSRC_STYLE = {
     "legend.fancybox": False,
     "legend.framealpha": 1,
 }
-SSRC_FIGURE_SIZE = (3.3, 2.6)  # inches; gives a plot area of about 2.6 x 2.0 in, as in the SSRC 2024 paper
 
+SSRC_STYLE_2 = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"],
+    "mathtext.fontset": "custom",
+    "mathtext.rm": "Arial",
+    "mathtext.it": "Arial:italic",
+    "font.size": 8,
+    "axes.labelsize": 9,
+    "legend.fontsize": 7,
+    "legend.title_fontsize": 7,
+    "axes.linewidth": 0.8,
+    "patch.linewidth": 0.6,        # edge of the info box and legend box
+    "lines.linewidth": 1,
+    "xtick.direction": "in",
+    "ytick.direction": "in",
+    "xtick.top": True,
+    "ytick.right": True,
+    "xtick.major.width": 0.8,
+    "ytick.major.width": 0.8,
+    "legend.edgecolor": "black",
+    "legend.fancybox": False,
+    "legend.framealpha": 1,
+}
+SSRC_FIGURE_SIZE = (3.3, 2.6)  # inches; gives a plot area of about 2.6 x 2.0 in, as in the SSRC 2024 paper
+SSRC_FIGURE_SIZE_LARGE = (6.0, 3.0)  # for a figure that takes a full row of the table
 
 def plot_interaction_diagrams_for_section_colormap(json_file_path, frame_name, no_of_stories_list=None, bending_axes=None, colormap="viridis", use_original=True, save=True, show=True):
 
@@ -126,7 +152,7 @@ def plot_interaction_diagrams_for_all_analyses(json_file_path, use_original=True
     h_key, v_key = ("Original_ALR_H", "Original_ALR_V") if use_original else ("ALR_H", "ALR_V")
     colors = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
     legend_names = {"GNA_Notional_Loads": "GNA_NL"}
-    for file_path in Path(json_file_path).glob("*.json"):
+    for file_path in tqdm(sorted(Path(json_file_path).glob("*.json")), desc="Plotting interaction diagrams", unit="file"):
         with open(file_path) as f:
             content = json.load(f)
         data = content["data"]
@@ -140,7 +166,14 @@ def plot_interaction_diagrams_for_all_analyses(json_file_path, use_original=True
         if data["Leaning_column"]:
             Leaning_column_load_ratio = data["Leaning_column_floor_load"] / data["D_floor_intensity"]
         Leaning_column_load_ratio = round(Leaning_column_load_ratio, 2)
+        Base_lateral_load=data["Base_Wind_load"]
+        Base_vertical_load=data["D_floor_intensity"]
+        Fy = Material_Info[data['Steel_Grade']]['Fy']
+        Ag= wide_flange_database[frame_name]['A'] * inch**2
         r = wide_flange_database[frame_name]["rx" if bending_axis == "x" else "ry"] * inch
+        Z= wide_flange_database[frame_name]["Zx" if bending_axis == "x" else "Zy"] * inch**3
+        Py = Fy * Ag
+        Mp = Fy * Z
         slenderness_ratio = round(storey_height / r, 1)  # rounded to remove float noise
         plt.figure(figsize=SSRC_FIGURE_SIZE)
         i = 0
@@ -150,10 +183,13 @@ def plot_interaction_diagrams_for_all_analyses(json_file_path, use_original=True
             if not isinstance(results, dict) or results.get(h_key) is None or results.get(v_key) is None:
                 continue
             curve_label = legend_names.get(analysis, analysis)
-            InteractionDiagram2d(results[h_key], results[v_key]).plot(label=curve_label, color=colors[i % len(colors)], linestyle="-", marker="o", markersize=1.5)
+            # Normalized axes: first-order moment H*h over Mp, and axial load P over Py
+            normalized_moment = [ALR_H * Base_lateral_load * storey_height / Mp for ALR_H in results[h_key]]
+            normalized_axial_load = [ALR_V * Base_vertical_load / Py for ALR_V in results[v_key]]
+            InteractionDiagram2d(normalized_moment, normalized_axial_load).plot(label=curve_label, color=colors[i % len(colors)], linestyle="-", marker="o", markersize=1.5)
             i += 1
-        plt.xlabel(r"Horizontal Load Ratio, $\mathrm{ALR}_{H}$")
-        plt.ylabel(r"Vertical Load Ratio, $\mathrm{ALR}_{V}$")
+        plt.xlabel(r"Lateral Load Ratio, $Hh/M_p$")
+        plt.ylabel(r"Axial Load Ratio, $P/P_y$")
         plt.xlim(left=0)
         plt.ylim(bottom=0)
         plt.legend(loc="upper right")
@@ -170,6 +206,122 @@ def plot_interaction_diagrams_for_all_analyses(json_file_path, use_original=True
             plt.show()
         plt.close()
  
+def plot_interaction_diagram_comparison(json_file_path, cases, use_original=True, save=True, show=False,
+                                        analysis_types=None, file_name=None):
+    """Plot the interaction diagrams of several structural configurations ("cases") in one figure.
+
+    Each case is a dict using any of these keys (values as in the filters of the other functions):
+        frame_name, bending_axis, no_of_stories, support, slenderness_ratio, Leaning_column_load_ratio
+    e.g. {"frame_name": "W14X730", "bending_axis": "x", "slenderness_ratio": 40, "Leaning_column_load_ratio": 0}
+    Each case must match exactly one JSON file. Colors show the cases and line styles the analyses.
+    The legend only lists the details that differ between the cases (and the analyses, if more than one)."""
+
+    plt.rcParams.update(SSRC_STYLE_2)
+    h_key, v_key = ("Original_ALR_H", "Original_ALR_V") if use_original else ("ALR_H", "ALR_V")
+    colors = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
+    line_styles = ["-", "--", ":", "-."]
+    legend_names = {"GNA_Notional_Loads": "GNA_NL"}
+    support_names = {"p": "Pinned", "f": "Fixed"}
+
+    def describe(key, value, for_file_name=False):
+        """Text for one detail of a case: for the legend, or shorter and plain for the file name."""
+        if key == "bending_axis":
+            return value if for_file_name else f"{value}-axis"
+        if key == "no_of_stories":
+            return f"{value}stories" if for_file_name else f"{value} {'story' if value == 1 else 'stories'}"
+        if key == "support":
+            return support_names[value]
+        if key == "slenderness_ratio":
+            return f"Lr{value:g}" if for_file_name else rf"$L/r$ = {value:g}"
+        if key == "Leaning_column_load_ratio":
+            return f"lambda{value:g}" if for_file_name else rf"$\lambda$ = {value:g}"
+        return value  # frame_name
+
+    # Details of every file in the folder, worked out the same way as in the other plotting functions
+    files = []
+    for file_path in tqdm(sorted(Path(json_file_path).glob("*.json")), desc="Searching for the cases", unit="file"):
+        with open(file_path) as f:
+            data = json.load(f)["data"]
+        frame_name = data["column_section"]["common_and_exceptions"]["common"][0]
+        bending_axis = data["column_section"]["common_and_exceptions"]["common"][1]
+        storey_height = data["storey_height"][0]
+        Leaning_column_load_ratio = 0
+        if data["Leaning_column"]:
+            Leaning_column_load_ratio = data["Leaning_column_floor_load"] / data["D_floor_intensity"]
+        r = wide_flange_database[frame_name]["rx" if bending_axis == "x" else "ry"] * inch
+        details = {"frame_name": frame_name,
+                   "bending_axis": bending_axis,
+                   "no_of_stories": len(data["storey_height"]),
+                   "support": data["support"],
+                   "slenderness_ratio": round(storey_height / r, 1),                      # rounded to remove float noise
+                   "Leaning_column_load_ratio": round(Leaning_column_load_ratio, 2)}
+        files.append((details, file_path))
+
+    # The one file that matches each case
+    matched = []
+    for case in cases:
+        matches = [(details, file_path) for details, file_path in files
+                   if all(details[key] == value for key, value in case.items())]
+        if len(matches) != 1:
+            raise ValueError(f"Case {case} matches {len(matches)} files, but it must match exactly one. "
+                             f"Check the values, or add keys (e.g. support) so that only one file fits.")
+        matched.append(matches[0])
+
+    # Details that differ between the cases go in the legend; details shared by all cases are left out
+    keys = list(matched[0][0])
+    differing_keys = [key for key in keys if len({details[key] for details, _ in matched}) > 1]
+    common_keys = [key for key in keys if key not in differing_keys]
+
+    plt.figure(figsize=SSRC_FIGURE_SIZE)
+    analyses_plotted = []  # in the order they are first found; each analysis keeps one line style
+    for case_number, (details, file_path) in enumerate(matched):
+        with open(file_path) as f:
+            content = json.load(f)
+        for analysis, results in content.items():
+            if analysis == "data" or (analysis_types is not None and analysis not in analysis_types):
+                continue
+            if not isinstance(results, dict) or results.get(h_key) is None or results.get(v_key) is None:
+                continue
+            if analysis not in analyses_plotted:
+                analyses_plotted.append(analysis)
+            line_style = line_styles[analyses_plotted.index(analysis) % len(line_styles)]
+            InteractionDiagram2d(results[h_key], results[v_key]).plot(color=colors[case_number % len(colors)],
+                                                                      linestyle=line_style, marker="o", markersize=0.4)
+
+    plt.xlabel(r"Horizontal Load Ratio, $\mathrm{ALR}_{H}$")
+    plt.ylabel(r"Vertical Load Ratio, $\mathrm{ALR}_{V}$")
+    plt.xlim(left=0)
+    plt.ylim(bottom=0)
+
+    # Legend: one colored entry per case (what differs between them), one black entry per analysis (line style)
+    handles = []
+    if differing_keys:
+        for case_number, (details, _) in enumerate(matched):
+            label = ", ".join(describe(key, details[key]) for key in differing_keys)
+            handles.append(plt.Line2D([], [], color=colors[case_number % len(colors)], label=label))
+    if len(analyses_plotted) > 1:
+        for style_number, analysis in enumerate(analyses_plotted):
+            handles.append(plt.Line2D([], [], color="black", linestyle=line_styles[style_number % len(line_styles)],
+                                      label=legend_names.get(analysis, analysis)))
+    if handles:
+        plt.legend(handles=handles, loc="upper right")
+
+    if save:
+        folder = Path("Column_Results/interaction_diagram_comparisons")
+        folder.mkdir(parents=True, exist_ok=True)
+        if file_name is None:
+            # Shared details once, then the differing details of each case joined by "_vs_"
+            parts = [describe(key, matched[0][0][key], for_file_name=True) for key in common_keys]
+            if differing_keys:
+                parts.append("_vs_".join("_".join(describe(key, details[key], for_file_name=True) for key in differing_keys)
+                                         for details, _ in matched))
+            file_name = "_".join(parts + ["interaction_diagrams"])
+        plt.savefig(folder / f"{file_name}.png", dpi=300, bbox_inches="tight")
+        plt.savefig(folder / f"{file_name}.pdf", bbox_inches="tight")
+        plt.savefig(folder / f"{file_name}.svg", bbox_inches="tight")
+    if show:
+        plt.show()
+    plt.close()
 
 def plot_interaction_diagrams_for_all_analyses_with_exit_messages(json_file_path, use_original=True, save=True, show=False, analysis_types=None):
     plt.rcParams.update({"font.family": "Times New Roman", "mathtext.fontset": "stix", "font.size": 10})
@@ -253,58 +405,78 @@ def plot_interaction_diagrams_for_all_analyses_with_exit_messages(json_file_path
             plt.show()
         plt.close(fig)
 
-def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types, PARAMETER='slenderness_ratio', plot_interaction_diagram=False,
+def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_types, PARAMETER='slenderness_ratio', plot_interaction_diagram=False,
                                       frame_names_list=None,
-                                      storey_heights_list=None,
+                                      slenderness_ratios_list=None,
                                       no_of_stories_list=None,
                                       bending_axes_list=None,
-                                      support_list=None, **kwargs):
+                                      support_list=None,
+                                      leaning_column_load_ratio_list=None, show=False, show_safe_region=False,
+                                      figure_size=SSRC_FIGURE_SIZE):
 
     if len(analysis_types) < 2:
-        print(analysis_types)
-        raise ValueError("At least two analysis types must be provided.")
+        raise ValueError(f"At least two analysis types must be provided, got {analysis_types}")
 
     analysis1 = analysis_types[0]
 
-    save_folder=os.path.join("Column_Results",f"parametric{PARAMETER} vs max radial error")
+    save_folder=os.path.join("Column_Results",f"parametric_{PARAMETER} vs min_radial_error")
     results_data = []
- 
+    found_cases = []  # every case found in the folder that matches the filters
+    problems = []     # every requested case or result that was not found
+    theta_list = np.linspace(0, 90, 1000)
+
     Folder=Path(json_file_path)
-    for file_path in Folder.iterdir():
+    for file_path in tqdm(sorted(Folder.glob("*.json")), desc="Processing Frames", unit="frame"):
         with open(file_path, "r", encoding="utf-8") as file:
-            content = file.read()
-        content=json.loads(content)
+            content = json.load(file)
+        data = content['data']
 
         #### Read structural parameters from json file ###
-        frame_id = content['data']['Frame_id']
-        frame_name = content['data']['column_section']['common_and_exceptions']['common'][0]  ### !!!! This works only for MFColumn Results
-        bending_axis = content['data']['column_section']['common_and_exceptions']['common'][1]### !!!! This works only for MFColumn Results
-        storey_height = content['data']["storey_height"][0]
-        no_of_stories = len(content['data']["storey_height"])
-        support = content['data']["support"]
+        frame_id = data['Frame_id']
+        frame_name = data['column_section']['common_and_exceptions']['common'][0]  ### !!!! This works only for MFColumn Results
+        bending_axis = data['column_section']['common_and_exceptions']['common'][1]### !!!! This works only for MFColumn Results
+        storey_height = data["storey_height"][0]
+        no_of_stories = len(data["storey_height"])
+        support = data["support"]
+        Leaning_column_load_ratio = 0
+        if data["Leaning_column"]:
+            Leaning_column_load_ratio = data["Leaning_column_floor_load"] / data["D_floor_intensity"]
+
+        ##### Get section properties from aisc database ####
+        r = wide_flange_database[frame_name]["rx" if bending_axis == "x" else "ry"] * inch
+        slenderness_ratio = storey_height / r
 
         #### Filter for the lists if provided ####
         matches_filter = (
                         (frame_names_list is None or frame_name in frame_names_list)
-                        and (storey_heights_list is None or storey_height in storey_heights_list)
+                        and (slenderness_ratios_list is None or round(slenderness_ratio, 1) in slenderness_ratios_list)
                         and (no_of_stories_list is None or no_of_stories in no_of_stories_list)
                         and (bending_axes_list is None or bending_axis in bending_axes_list)
                         and (support_list is None or support in support_list)
+                        and (leaning_column_load_ratio_list is None or round(Leaning_column_load_ratio, 2) in leaning_column_load_ratio_list)
                         )
 
         if not matches_filter:
             continue
 
-        ##### Get section properties from aisc database ####
-        r=(wide_flange_database[frame_name]['rx'] if bending_axis=='x' else wide_flange_database[frame_name]['ry'])* inch
+        found_cases.append({'section': frame_name, 'stories': no_of_stories, 'axis': bending_axis, 'support': support,
+                            'slenderness': round(slenderness_ratio, 1), 'lambda': round(Leaning_column_load_ratio, 2)})
+        case_name = (f"{frame_name}, {no_of_stories} stories, {bending_axis}-axis, support {support}, "
+                     f"L/r = {slenderness_ratio:.1f}, lambda = {Leaning_column_load_ratio:g} ({file_path.name})")
 
+        #### Check that every analysis has results in this file ####
+        missing_analyses = [analysis for analysis in analysis_types
+                            if analysis not in content or not content[analysis].get('Original_ALR_H')]
+        if missing_analyses:
+            problems.append(f"No {', '.join(missing_analyses)} results for {case_name}")
+            continue
 
-        # Extract ALR values for reference analysis
-        analysis1_ALR_H = content[analysis1]['Original_ALR_H']
-        analysis1_ALR_V = content[analysis1]['Original_ALR_V']
-    
-        analysis1_interaction_diagram = InteractionDiagram2d(analysis1_ALR_H, analysis1_ALR_V)
+        if PARAMETER.lower()=='slenderness_ratio':
+            parameter = slenderness_ratio
 
+        # Interaction diagram of the reference analysis
+        analysis1_interaction_diagram = InteractionDiagram2d(content[analysis1]['Original_ALR_H'],
+                                                             content[analysis1]['Original_ALR_V'])
 
         #####################################################################
         # Compare analysis1 with every other analysis provided
@@ -312,40 +484,24 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
 
         for analysis2 in analysis_types[1:]:
 
-            analysis2_ALR_H = content[analysis2]['Original_ALR_H']
-            analysis2_ALR_V = content[analysis2]['Original_ALR_V']
+            analysis2_interaction_diagram = InteractionDiagram2d(content[analysis2]['Original_ALR_H'],
+                                                                 content[analysis2]['Original_ALR_V'])
 
-            analysis2_interaction_diagram = InteractionDiagram2d(analysis2_ALR_H, analysis2_ALR_V)
-            
-            theta_list = np.linspace(0, 90, 1000) 
             errors = analysis1_interaction_diagram.compare_two(analysis2_interaction_diagram, theta_list, degrees=True)
 
-            # plt.figure(figsize=(7, 6))
-            # plt.plot(theta_list, errors)
-            # plt.xlabel('Theta (radians)')
-            # plt.ylabel('Radial Error')
-            # plt.title(f'Radial Error vs Theta ({analysis1} vs {analysis2})')
-            # plt.grid()
-            # plt.show()
-
-            # input()
-            
-
             max_positive_error=np.max(errors)
-            id_max_positive=np.argmax(errors)
             min_negative_error=np.min(errors)
-            id_min_negative=np.argmin(errors)
-            theta_min_error = theta_list[id_min_negative]
-            theta_max_error = theta_list[id_max_positive]
-
-            d_min=analysis2_interaction_diagram.radial_distance(theta_min_error, degrees=True)
-            d_max=analysis1_interaction_diagram.radial_distance(theta_max_error,degrees=True)
-
+            theta_max_error = theta_list[np.argmax(errors)]
+            theta_min_error = theta_list[np.argmin(errors)]
+            if np.isnan(min_negative_error):
+                problems.append(f"Radial error of {analysis1} vs {analysis2} could not be computed for {case_name}")
 
             if plot_interaction_diagram:
 
-                fig_interaction, ax = plt.subplots(figsize=(7, 6))
-                plt.sca(ax)
+                d_min=analysis2_interaction_diagram.radial_distance(theta_min_error, degrees=True)
+                d_max=analysis1_interaction_diagram.radial_distance(theta_max_error,degrees=True)
+
+                plt.figure(figsize=(7, 6))
 
                 analysis1_interaction_diagram.plot('-r', label=analysis1)
                 analysis2_interaction_diagram.plot('-b', label=analysis2)
@@ -356,9 +512,9 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
                 x_max=[0,d_max*np.cos(np.radians(theta_max_error))]
                 y_max=[0,d_max*np.sin(np.radians(theta_max_error))]
 
-                ax.plot(x_min, y_min, color='green', linestyle='--', linewidth=2, label=f'Max Unconservative Error ({min_negative_error:.4f})')
+                plt.plot(x_min, y_min, color='green', linestyle='--', linewidth=2, label=f'Max Unconservative Error ({min_negative_error:.4f})')
 
-                ax.plot(x_max, y_max, color='magenta', linestyle='-.', linewidth=2, label=f'Max Conservative Error ({max_positive_error:.4f})')
+                plt.plot(x_max, y_max, color='magenta', linestyle='-.', linewidth=2, label=f'Max Conservative Error ({max_positive_error:.4f})')
 
                 plt.legend()
                 plt.title(f'Interaction Diagram for Frame {frame_id}')
@@ -370,9 +526,6 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
                 plt.savefig(os.path.join(interaction_diagram_save_path, f'interaction_diagram_{frame_id}_{analysis1}_vs_{analysis2}.png'))
                 plt.close()
 
-            if PARAMETER.lower()=='slenderness_ratio':
-                parameter = storey_height / r
-            
             # Store data as dictionary for DataFrame
             results_data.append({
                 'frame': frame_id,
@@ -381,23 +534,151 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
                 'stories': no_of_stories,
                 'height': storey_height,
                 'support': support,
+                'Leaning_column_load_ratio': Leaning_column_load_ratio,
                 'radius_of_gyration': r,
-                f'{PARAMETER}': parameter,
+                PARAMETER: parameter,
                 'comparison': f'{analysis1} vs {analysis2}',
                 'max_positive_error': max_positive_error,
                 'min_negative_error':min_negative_error
             })
-    
+
+    #### Stop if any requested case or result was not found ####
+    # Every combination of the lists that were given must have a json file
+    requested = {'section': frame_names_list, 'stories': no_of_stories_list, 'axis': bending_axes_list,
+                 'support': support_list, 'slenderness': slenderness_ratios_list, 'lambda': leaning_column_load_ratio_list}
+    given = {name: values for name, values in requested.items() if values is not None}
+    found = {tuple(case[name] for name in given) for case in found_cases}
+    for combination in itertools.product(*given.values()):
+        if combination not in found:
+            problems.append("No json file for " + ", ".join(f"{name} = {value}" for name, value in zip(given, combination)))
+
+    if problems:
+        raise ValueError(f"{len(problems)} requested results were not found:\n" + "\n".join(problems))
+    if not results_data:
+        raise ValueError("No json files match the selected filters")
+
+    #####################################################################
+    # Plots in the SSRC paper style (same look as the other paper figures)
+    #####################################################################
+
+    plt.rcParams.update(SSRC_STYLE)
+    colors = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
+    legend_names = {"GNA_Notional_Loads": "GNA_NL"}
+
+    # Points of each comparison: {analysis2: (slenderness ratios, minimum errors in %)}
+    points = {}
+    for analysis2 in analysis_types[1:]:
+        rows = [row for row in results_data if row['comparison'] == f'{analysis1} vs {analysis2}']
+        points[analysis2] = ([row[PARAMETER] for row in rows], [row['min_negative_error'] * 100 for row in rows])
+
+    # File name based on the selected filters, e.g. W21X62_axis_x_stories_1_support_p_LCLR_0
+    section_name = "All_sections"
+    if frame_names_list is not None:
+        section_name = f"{len(frame_names_list)}sections"
+        if len(frame_names_list) == 1:
+            section_name = frame_names_list[0]
+    axis_text = "All"
+    if bending_axes_list is not None:
+        axis_text = ", ".join(bending_axes_list)
+    stories_text = "All"
+    if no_of_stories_list is not None:
+        stories_text = ", ".join(str(n) for n in no_of_stories_list)
+    support_text = "All"
+    if support_list is not None:
+        support_text = ", ".join(support_list)
+    lambda_text = "All"
+    if leaning_column_load_ratio_list is not None:
+        lambda_text = ", ".join(str(v) for v in leaning_column_load_ratio_list)
+    base_filename = (f"{section_name}_axis_{axis_text}_stories_{stories_text}_support_{support_text}"
+                     f"_LCLR_{lambda_text}").replace(", ", "+")
+    os.makedirs(save_folder, exist_ok=True)
+
+    def finish_and_save(suffix=""):
+        """Zero line, -5% line, safe region (optional), labels and legend, then save (suffix: end of the file name)."""
+        plt.axhline(0, color='black', linewidth=1)
+        plt.axhline(-5, color='black', linestyle=':', linewidth=1)  # -5 % line, not in the legend
+        if show_safe_region:
+            y_bottom, y_top = plt.ylim()
+            plt.axhspan(-5, y_top, color='green', alpha=0.15, zorder=0, label=r'Safe region ($\varepsilon$ > -5%)')
+            plt.ylim(y_bottom, y_top)
+        plt.xlabel(r'Slenderness Ratio, $L/r$')
+        plt.gca().xaxis.set_major_locator(MultipleLocator(10))  # x labels at 10, 20, 30, ...
+        plt.ylabel(r'Minimum Radial Error, $\varepsilon$ (%)')
+        plt.grid(True, alpha=0.3)
+        plt.legend(loc="best")
+        for extension in ["png", "pdf", "svg"]:
+            plt.savefig(os.path.join(save_folder, f"{base_filename}{suffix}.{extension}"), dpi=300, bbox_inches="tight")
+        if show:
+            plt.show()
+        plt.close()
+
+    #### Box plot of the spread over the sections, boxes of the comparisons side by side ####
+    # Rounded so that sections at the same slenderness fall in the same box (removes float noise)
+    all_slenderness = sorted({round(v, 1) for x, y in points.values() for v in x})
+    gap = min(np.diff(all_slenderness)) if len(all_slenderness) > 1 else 10  # smallest step between slenderness values
+    box_width = 0.8 * gap / len(points)
+
+    plt.figure(figsize=figure_size)  # SSRC_FIGURE_SIZE_LARGE by default, or SSRC_FIGURE_SIZE
+    for i, (analysis2, (x, y)) in enumerate(points.items()):
+        x_rounded = [round(v, 1) for v in x]
+        groups = sorted(set(x_rounded))
+        errors_per_group = [[error for xr, error in zip(x_rounded, y) if xr == group] for group in groups]
+        offset = (i - (len(points) - 1) / 2) * box_width  # shift each comparison's boxes sideways
+        plt.boxplot(errors_per_group, positions=[group + offset for group in groups], widths=0.9 * box_width,
+                    patch_artist=True, manage_ticks=False,
+                    boxprops=dict(facecolor=colors[i % len(colors)], edgecolor='black', linewidth=0.6),
+                    medianprops=dict(color='black', linewidth=0.8), whiskerprops=dict(linewidth=0.6),
+                    capprops=dict(linewidth=0.6), flierprops=dict(marker='o', markersize=2))
+        plt.plot([], [], 's', color=colors[i % len(colors)], markeredgecolor='black', markeredgewidth=0.6,
+                 label=rf'$\varepsilon$({legend_names.get(analysis2, analysis2)})')  # legend entry for the boxes
+    finish_and_save()
+
+    #### Scatter plot in the SSRC style: the points of each case joined by a line ####
+    # One case = same section, axis, support, stories and λ. Color = analysis (as in the box plot), line style = case
+    lines = {}  # {(comparison, section, axis, support, stories, λ): [(slenderness ratio, minimum error in %), ...]}
+    for row in results_data:
+        key = (row['comparison'], row['section'], row['axis'], row['support'], row['stories'],
+               round(row['Leaning_column_load_ratio'], 2))
+        lines.setdefault(key, []).append((row[PARAMETER], row['min_negative_error'] * 100))
+    cases = sorted({key[1:] for key in lines})  # the cases, without the comparison
+
+    line_styles = ['-', '--', '-.', (0, (5, 1, 1, 1, 1, 1))]  # no dotted style, which is used for the -5 % line
+    markers = ['o', 's', '^', 'D', 'v']
+    plt.figure(figsize=figure_size)
+    for case_number, case in enumerate(cases):
+        for i, analysis2 in enumerate(analysis_types[1:]):
+            x, y = zip(*sorted(lines[(f'{analysis1} vs {analysis2}',) + case]))  # points in order of slenderness
+            plt.plot(x, y, color=colors[i % len(colors)], linestyle=line_styles[case_number % len(line_styles)],
+                     marker=markers[case_number % len(markers)], markersize=3, markeredgecolor='black', markeredgewidth=0.4)
+
+    # Legend: one colored entry per analysis, one black entry per case
+    # (stories and λ are always shown; section, axis and support only when they differ between the cases)
+    for i, analysis2 in enumerate(analysis_types[1:]):
+        plt.plot([], [], color=colors[i % len(colors)], label=rf'$\varepsilon$({legend_names.get(analysis2, analysis2)})')
+    extra_keys = [key for key in ['section', 'axis', 'support'] if len({row[key] for row in results_data}) > 1]
+    for case_number, (section, axis, support, stories, lclr) in enumerate(cases):
+        case_details = {'section': section, 'axis': axis, 'support': support}
+        label_parts = [f"{key} {case_details[key]}" for key in extra_keys]
+        label_parts += [f"{stories} {'story' if stories == 1 else 'stories'}", f"LCLR {lclr:g}"]
+        plt.plot([], [], color='black', linestyle=line_styles[case_number % len(line_styles)],
+                 marker=markers[case_number % len(markers)], markersize=3, label=", ".join(label_parts))
+    finish_and_save("_scatter")
+
+    #####################################################################
+    # Interactive scatter plot with hover data, saved as HTML only (the paper version is the SSRC scatter above)
+    #####################################################################
+
     # Create DataFrame from results
     results_df = pd.DataFrame(results_data)
-    
+
     # Define hover data with formatting
     hover_data_config = {
-        'section': True, 
-        'axis': True, 
-        'stories': True, 
+        'section': True,
+        'axis': True,
+        'stories': True,
         'height': ':.3f',
         'support': True,
+        'Leaning_column_load_ratio': ':.2f',
         'radius_of_gyration': ':.3f',
         f'{PARAMETER}': ':.3f',
         'comparison': True,
@@ -405,15 +686,8 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
         'min_negative_error':':.6f'
     }
 
-
-    #####################################################################
-    # Create one scatter plot for each comparison and combine them
-    #####################################################################
-
+    # One scatter plot for each comparison, combined in one figure
     fig = None
-
-    colors = px.colors.qualitative.Plotly
-
     for i, analysis2 in enumerate(analysis_types[1:]):
 
         comparison_name = f'{analysis1} vs {analysis2}'
@@ -423,7 +697,7 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
         ]
 
         temp_fig = my_scatter_plot(
-            comparison_df, 
+            comparison_df,
             x_col=f'{PARAMETER}',
             y_col='min_negative_error',
             hover_data=hover_data_config,
@@ -432,9 +706,9 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
             title=f'{PARAMETER} vs Radial Error ({analysis1} > Other Analyses)'
         )
 
-        # Give this comparison its own color and legend name
+        # Give this comparison its own color (the same as its boxes) and legend name
         for trace in temp_fig.data:
-            trace.name = comparison_name
+            trace.name = f"ε({legend_names.get(analysis2, analysis2)})"
             trace.showlegend = True
             trace.marker.color = colors[i % len(colors)]
 
@@ -447,44 +721,36 @@ def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types
             for trace in temp_fig.data:
                 fig.add_trace(trace)
 
-
-    os.makedirs(save_folder, exist_ok=True)
-    
-    # Define common base filename
-    base_filename = f"{PARAMETER}_vs_min_radial_error_{analysis1}_vs_{'_'.join(analysis_types[1:])}"
-    
-    # 1. Save as interactive HTML 
-    html_path = os.path.join(save_folder, f"{base_filename}.html")
+    html_path = os.path.join(save_folder, f"{base_filename}_scatter.html")
     fig.write_html(html_path)
     print(f"Interactive plot saved to: {html_path}")
-    
-    png_path = os.path.join(save_folder, f"{base_filename}.png")
-    
-    fig.write_image(png_path, width=1000, height=600) 
-    print(f"Static PNG image saved to: {png_path}")
-    fig.show()
-    
-    return results_df, fig
+    if show:
+        fig.show()
 
-def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_types, PARAMETER='slenderness_ratio', plot_interaction_diagram=False,
-                                      frame_names_list=None,
-                                      slenderness_ratios_list=None,
-                                      no_of_stories_list=None,
-                                      bending_axes_list=None,
-                                      support_list=None,
-                                      leaning_column_load_ratio_list=None):
+    return results_data
+
+def structural_parameter_vs_radial_error_at_theta(json_file_path, analysis_types, theta_values_deg, PARAMETER='slenderness_ratio',
+                                                  frame_names_list=None,
+                                                  slenderness_ratios_list=None,
+                                                  no_of_stories_list=None,
+                                                  bending_axes_list=None,
+                                                  support_list=None,
+                                                  leaning_column_load_ratio_list=None):
+    """Like structural_parameter_vs_radial_error_multiple_temp, but instead of the minimum error over all theta it
+    plots the error at each chosen theta, i.e. a cross-section of the theta vs error curves.
+    theta_values_deg: list of angles in degrees, e.g. [60, 85, 89]. Each angle gets its own scatter plot and box plot."""
 
     if len(analysis_types) < 2:
         raise ValueError(f"At least two analysis types must be provided, got {analysis_types}")
 
     analysis1 = analysis_types[0]
+    theta_values_deg = list(theta_values_deg)
 
-    save_folder=os.path.join("Column_Results",f"parametric{PARAMETER} vs max radial error")
+    save_folder = os.path.join("Column_Results", f"parametric{PARAMETER} vs radial error at theta")
     results_data = []
-    theta_list = np.linspace(0, 90, 1000)
 
-    Folder=Path(json_file_path)
-    for file_path in Folder.glob("*.json"):
+    Folder = Path(json_file_path)
+    for file_path in tqdm(sorted(Folder.glob("*.json")), desc="Processing Frames", unit="frame"):
         with open(file_path, "r", encoding="utf-8") as file:
             content = json.load(file)
         data = content['data']
@@ -525,7 +791,7 @@ def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_
                                                              content[analysis1]['Original_ALR_V'])
 
         #####################################################################
-        # Compare analysis1 with every other analysis provided
+        # Compare analysis1 with every other analysis, at the chosen theta values only
         #####################################################################
 
         for analysis2 in analysis_types[1:]:
@@ -533,59 +799,29 @@ def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_
             analysis2_interaction_diagram = InteractionDiagram2d(content[analysis2]['Original_ALR_H'],
                                                                  content[analysis2]['Original_ALR_V'])
 
-            errors = analysis1_interaction_diagram.compare_two(analysis2_interaction_diagram, theta_list, degrees=True)
+            errors = analysis1_interaction_diagram.compare_two(analysis2_interaction_diagram, theta_values_deg, degrees=True)
 
-            max_positive_error=np.max(errors)
-            min_negative_error=np.min(errors)
-            theta_max_error = theta_list[np.argmax(errors)]
-            theta_min_error = theta_list[np.argmin(errors)]
+            # Store one row per theta value
+            for theta_deg, error in zip(theta_values_deg, errors):
+                results_data.append({
+                    'frame': frame_id,
+                    'section': frame_name,
+                    'axis': bending_axis,
+                    'stories': no_of_stories,
+                    'height': storey_height,
+                    'support': support,
+                    'radius_of_gyration': r,
+                    PARAMETER: parameter,
+                    'comparison': f'{analysis1} vs {analysis2}',
+                    'theta_deg': theta_deg,
+                    'error': error
+                })
 
-            if plot_interaction_diagram:
+    if not results_data:
+        raise ValueError(f"No files in '{json_file_path}' match the selected filters. Check the filter lists "
+                         f"(slenderness ratios are rounded to 1 decimal, λ to 2 decimals).")
 
-                d_min=analysis2_interaction_diagram.radial_distance(theta_min_error, degrees=True)
-                d_max=analysis1_interaction_diagram.radial_distance(theta_max_error,degrees=True)
-
-                plt.figure(figsize=(7, 6))
-
-                analysis1_interaction_diagram.plot('-r', label=analysis1)
-                analysis2_interaction_diagram.plot('-b', label=analysis2)
-
-                x_min=[0,d_min*np.cos(np.radians(theta_min_error))]
-                y_min=[0,d_min*np.sin(np.radians(theta_min_error))]
-
-                x_max=[0,d_max*np.cos(np.radians(theta_max_error))]
-                y_max=[0,d_max*np.sin(np.radians(theta_max_error))]
-
-                plt.plot(x_min, y_min, color='green', linestyle='--', linewidth=2, label=f'Max Unconservative Error ({min_negative_error:.4f})')
-
-                plt.plot(x_max, y_max, color='magenta', linestyle='-.', linewidth=2, label=f'Max Conservative Error ({max_positive_error:.4f})')
-
-                plt.legend()
-                plt.title(f'Interaction Diagram for Frame {frame_id}')
-                plt.xlabel('ALR_H')
-                plt.ylabel('ALR_V')
-                plt.grid()
-                interaction_diagram_save_path=os.path.join("Column_Results/Analysis_History", f"{frame_id}")
-                os.makedirs(interaction_diagram_save_path, exist_ok=True)
-                plt.savefig(os.path.join(interaction_diagram_save_path, f'interaction_diagram_{frame_id}_{analysis1}_vs_{analysis2}.png'))
-                plt.close()
-
-            # Store data as dictionary for DataFrame
-            results_data.append({
-                'frame': frame_id,
-                'section': frame_name,
-                'axis': bending_axis,
-                'stories': no_of_stories,
-                'height': storey_height,
-                'support': support,
-                'radius_of_gyration': r,
-                PARAMETER: parameter,
-                'comparison': f'{analysis1} vs {analysis2}',
-                'max_positive_error': max_positive_error,
-                'min_negative_error':min_negative_error
-            })
-
-    # Create DataFrame from results
+    # Create DataFrame from results (one row per frame, comparison and theta)
     results_df = pd.DataFrame(results_data)
 
     # Define hover data with formatting
@@ -597,63 +833,8 @@ def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_
         'support': True,
         'radius_of_gyration': ':.3f',
         PARAMETER: ':.3f',
-        'max_positive_error': ':.6f',
-        'min_negative_error':':.6f'
+        'error': ':.6f'
     }
-
-    title = f'{PARAMETER} vs Radial Error ({analysis1} > Other Analyses)'
-
-    #####################################################################
-    # Plot 1: scatter plot with one color per comparison
-    #####################################################################
-
-    fig = px.scatter(results_df,
-                     x=PARAMETER,
-                     y='min_negative_error',
-                     color='comparison',
-                     hover_data=hover_data_config,
-                     labels={'min_negative_error': 'Minimum Radial Error'},
-                     title=title)
-
-    fig.update_traces(marker=dict(size=6, opacity=0.9, line=dict(color="black", width=0.7)))
-
-    #####################################################################
-    # Plot 2: box plot of the spread over the sections
-    #####################################################################
-
-    # Rounded so that sections at the same slenderness fall in the same box (removes float noise)
-    fig_box = px.box(results_df,
-                     x=results_df[PARAMETER].round(1),
-                     y='min_negative_error',
-                     color='comparison',
-                     labels={'x': PARAMETER, 'min_negative_error': 'Minimum Radial Error'},
-                     title=title)
-
-    fig_box.update_layout(boxmode="group")
-
-    #####################################################################
-    # Plot 3: worst section (line) and range over all sections (band)
-    #####################################################################
-
-    fig_band = go.Figure()
-    colors = px.colors.qualitative.Plotly
-    for i, analysis2 in enumerate(analysis_types[1:]):
-        comparison_df = results_df[results_df['comparison'] == f'{analysis1} vs {analysis2}']
-        x_values = comparison_df[PARAMETER].round(1)  # rounded for the same reason as in the box plot
-        worst_error = comparison_df.groupby(x_values)['min_negative_error'].min()  # most negative section
-        best_error = comparison_df.groupby(x_values)['min_negative_error'].max()   # closest to zero
-        # Top edge of the band (invisible), then the worst-case line filled up to it
-        fig_band.add_scatter(x=best_error.index, y=best_error, mode='lines', line=dict(width=0),
-                             showlegend=False, hoverinfo='skip')
-        fig_band.add_scatter(x=worst_error.index, y=worst_error, mode='lines+markers', fill='tonexty',
-                             line=dict(color=colors[i % len(colors)], width=2.5), name=f'{analysis1} vs {analysis2}')
-
-    fig_band.update_layout(title=title, xaxis_title=PARAMETER, yaxis_title='Minimum Radial Error',
-                           legend_traceorder="normal")
-
-    #####################################################################
-    # Same style, info box and saving for all three plots
-    #####################################################################
 
     axis_style = dict(showgrid=True, gridcolor="rgba(0,0,0,0.12)", gridwidth=1,
                       showline=True, linewidth=1.3, linecolor="black", mirror=True,
@@ -688,35 +869,68 @@ def structural_parameter_vs_radial_error_multiple_temp(json_file_path, analysis_
         f"λ = {lambda_text}",
     ]
     os.makedirs(save_folder, exist_ok=True)
-
-    # Define common base filename
     filter_text = f"{section_name}_{axis_text}_{support_text}_lambda{lambda_text}".replace(", ", "+")
-    base_filename = f"{PARAMETER}_vs_min_radial_error_{analysis1}_vs_{'_'.join(analysis_types[1:])}_{filter_text}"
 
-    figures = {"": fig, "_box": fig_box, "_band": fig_band}  # file name ending for each plot
-    for suffix, figure in figures.items():
-        figure.update_layout(xaxis=axis_style, yaxis=axis_style,
-                             width=800, height=550,
-                             plot_bgcolor="white", paper_bgcolor="white",
-                             font=dict(family="Arial", size=15, color="black"),
-                             title=dict(x=0.5, xanchor="center"),
-                             margin=dict(l=75, r=20, t=60, b=65),
-                             legend_title_text="")
-        figure.add_annotation(text="<br>".join(info_lines), xref="paper", yref="paper", x=0.98, y=0.02,
-                              xanchor="right", yanchor="bottom", align="left", showarrow=False,
-                              bgcolor="white", bordercolor="black", borderwidth=1, borderpad=4)
+    #####################################################################
+    # One scatter plot and one box plot for each theta value
+    #####################################################################
 
-        # Save as interactive HTML
-        html_path = os.path.join(save_folder, f"{base_filename}{suffix}.html")
-        figure.write_html(html_path)
-        print(f"Interactive plot saved to: {html_path}")
+    for theta_deg in theta_values_deg:
 
-        png_path = os.path.join(save_folder, f"{base_filename}{suffix}.png")
-        figure.write_image(png_path, width=1000, height=600)
-        print(f"Static PNG image saved to: {png_path}")
-        figure.show()
+        theta_df = results_df[results_df['theta_deg'] == theta_deg]
+        title = f'{PARAMETER} vs Radial Error at θ = {theta_deg:g}° ({analysis1} > Other Analyses)'
+        error_label = f'Radial Error at θ = {theta_deg:g}°'
 
-    return results_df, fig
+        # Plot 1: scatter plot with one color per comparison
+        fig = px.scatter(theta_df,
+                         x=PARAMETER,
+                         y='error',
+                         color='comparison',
+                         hover_data=hover_data_config,
+                         labels={'error': error_label},
+                         title=title)
+
+        fig.update_traces(marker=dict(size=6, opacity=0.9, line=dict(color="black", width=0.7)))
+
+        # Plot 2: box plot of the spread over the sections
+        # Rounded so that sections at the same slenderness fall in the same box (removes float noise)
+        fig_box = px.box(theta_df,
+                         x=theta_df[PARAMETER].round(1),
+                         y='error',
+                         color='comparison',
+                         labels={'x': PARAMETER, 'error': error_label},
+                         title=title)
+
+        fig_box.update_layout(boxmode="group")
+
+        # Same style, info box and saving for both plots
+        base_filename = f"{PARAMETER}_vs_radial_error_theta{theta_deg:g}_{analysis1}_vs_{'_'.join(analysis_types[1:])}_{filter_text}"
+
+        figures = {"": fig, "_box": fig_box}  # file name ending for each plot
+        for suffix, figure in figures.items():
+            figure.update_layout(xaxis=axis_style, yaxis=axis_style,
+                                 width=800, height=550,
+                                 plot_bgcolor="white", paper_bgcolor="white",
+                                 font=dict(family="Arial", size=15, color="black"),
+                                 title=dict(x=0.5, xanchor="center"),
+                                 margin=dict(l=75, r=20, t=60, b=65),
+                                 legend_title_text="")
+            figure.add_annotation(text="<br>".join(info_lines + [f"θ = {theta_deg:g}°"]), xref="paper", yref="paper",
+                                  x=0.98, y=0.02, xanchor="right", yanchor="bottom", align="left", showarrow=False,
+                                  bgcolor="white", bordercolor="black", borderwidth=1, borderpad=4)
+
+            # Save as interactive HTML
+            html_path = os.path.join(save_folder, f"{base_filename}{suffix}.html")
+            figure.write_html(html_path)
+            print(f"Interactive plot saved to: {html_path}")
+
+            png_path = os.path.join(save_folder, f"{base_filename}{suffix}.png")
+            figure.write_image(png_path, width=1000, height=600)
+            print(f"Static PNG image saved to: {png_path}")
+            figure.show()
+
+    return results_df
+
 
 def plot_error_heatmap(x_values, errors_by_slenderness, save_path, xlabel=r'$\theta$ (degrees)', show=False):
     """Error-range bars: one horizontal bar per slenderness ratio, colored by error range along the x-axis.
@@ -725,9 +939,10 @@ def plot_error_heatmap(x_values, errors_by_slenderness, save_path, xlabel=r'$\th
 
     slenderness_values = sorted(errors_by_slenderness)
     error_matrix = np.array([errors_by_slenderness[s] for s in slenderness_values]) * 100
-    category_colors = ['#d6604d', '#eeeeee', '#5aae61']  # error < -5 %, between -5 % and 5 %, error > 5 %
-    category_labels = [r'$\varepsilon$ < -5% (unconservative)', r'$\varepsilon$ within ±5%', r'$\varepsilon$ > 5% (conservative)']
-    category_bounds = [-np.inf, -5, 5, np.inf]
+    category_colors = ['#d6604d', '#f4a582', '#5aae61']  # error < -5 %, between -5 % and 0 %, error >= 0 %
+    category_labels = [r'$\varepsilon$ < -5% (unconservative, unsafe)', r'-5% ≤ $\varepsilon$ < 0% (unconservative, safe)',
+                       r'$\varepsilon$ ≥ 0% (conservative)']
+    category_bounds = [-np.inf, -5, 0, np.inf]
     category_norm = BoundaryNorm(category_bounds, ncolors=3)
 
     # Cell edges along x, half a step on either side of each x value
@@ -760,25 +975,24 @@ def plot_error_heatmap(x_values, errors_by_slenderness, save_path, xlabel=r'$\th
     else:
         plt.close()
 
-def plot_theta_vs_error_by_slenderness(json_file_path, test_analysis, benchmark_analysis='GMNIA',
+def plot_normalized_axial_load_vs_error_by_slenderness(json_file_path, test_analysis, benchmark_analysis='GMNIA',
                                        frame_names_list=None,
                                        slenderness_ratios_list=None,
                                        no_of_stories_list=None,
                                        bending_axes_list=None,
                                        support_list=None,
                                        leaning_column_load_ratio_list=None,
-                                       theta_min_deg=0, theta_max_deg=90):
+                                       no_of_points=101, show_safe_region=True):
+    """Radial error against the normalized axial load P/Py, and against the normalized lateral load Hh/Mp,
+    one curve per slenderness ratio. Each point is on a ray from the origin; its P/Py and Hh/Mp are where that ray
+    meets the test interaction diagram. The rays are chosen so that the points are equally spaced in P/Py."""
 
     plt.rcParams.update(SSRC_STYLE)
-    theta_list = np.linspace(theta_min_deg, theta_max_deg, 181)  # only the theta range shown in the plot
     support_names = {"p": "Pinned", "f": "Fixed"}
-    save_folder = os.path.join("Column_Results", "theta_vs_error_by_slenderness")
+    save_folder = os.path.join("Column_Results", "P_over_Py_vs_error_by_slenderness")
 
-    # One plot for each (section, bending axis, stories, support, λ); inside it, the errors for each slenderness ratio
+    # One plot for each (section, bending axis, stories, support, λ); inside it, P/Py, Hh/Mp and errors for each slenderness ratio
     curves = {}
-
-    # Worst case over all selected files: the smallest error found so far for each slenderness ratio and theta
-    worst_errors = {}
 
     Folder = Path(json_file_path)
     for file_path in tqdm(sorted(Folder.glob("*.json")), desc="Processing Frames", unit="frame"):
@@ -819,30 +1033,80 @@ def plot_theta_vs_error_by_slenderness(json_file_path, test_analysis, benchmark_
                                                              content[benchmark_analysis]['Original_ALR_V'])
         test_interaction_diagram = InteractionDiagram2d(content[test_analysis]['Original_ALR_H'],
                                                         content[test_analysis]['Original_ALR_V'])
-        errors = benchmark_interaction_diagram.compare_two(test_interaction_diagram, theta_list, degrees=True)
+
+        # Rays through points equally spaced in ALR_V on the test diagram, and the radial error along each ray
+        theta_list = equally_spaced_thetas(test_interaction_diagram, no_of_points)
+        errors = np.array(benchmark_interaction_diagram.compare_two(test_interaction_diagram, theta_list, degrees=True), dtype=float)
+
+        # P/Py of those points: the same ALR_V values that equally_spaced_thetas used, times the floor load, over Py
+        Fy = Material_Info[data['Steel_Grade']]['Fy']
+        Py = Fy * wide_flange_database[frame_name]['A'] * inch**2
+        P_over_Py = np.linspace(0, max(test_interaction_diagram.idy), no_of_points) * data["D_floor_intensity"] / Py
+
+        # Hh/Mp of the same points: their ALR_H (radial distance times cos theta) times the lateral load and the story height, over Mp
+        Mp = Fy * wide_flange_database[frame_name]["Zx" if bending_axis == "x" else "Zy"] * inch**3
+        test_ALR_H = np.array(test_interaction_diagram.radial_distance(theta_list, degrees=True), dtype=float) * np.cos(np.radians(theta_list))
+        Hh_over_Mp = test_ALR_H * data["Base_Wind_load"] * storey_height / Mp
 
         key = (frame_name, bending_axis, no_of_stories, support, Leaning_column_load_ratio)
         if key not in curves:
             curves[key] = {}
-        curves[key][slenderness_ratio] = errors
-
-        # Keep the smaller error wherever this file is worse than the files read before
-        if slenderness_ratio in worst_errors:
-            worst_errors[slenderness_ratio] = np.minimum(worst_errors[slenderness_ratio], errors)
-        else:
-            worst_errors[slenderness_ratio] = np.array(errors)
+        curves[key][slenderness_ratio] = {'P_over_Py': P_over_Py, 'Hh_over_Mp': Hh_over_Mp, 'errors': errors}
 
     if not curves:
         raise ValueError(f"No files in '{json_file_path}' match the selected filters. Check the filter lists "
                          f"(slenderness ratios are rounded to 1 decimal, λ to 2 decimals).")
+
+    # Each frame reaches its own largest P/Py, so for the heat maps the errors are interpolated onto one common
+    # P/Py grid. Cells beyond a frame's own P/Py range stay empty (NaN).
+    largest_P_over_Py = max(points['P_over_Py'].max() for errors_by_slenderness in curves.values()
+                            for points in errors_by_slenderness.values())
+    P_grid = np.linspace(0, largest_P_over_Py, no_of_points)
+
+    def on_grid(P_over_Py, errors):
+        return np.interp(P_grid, P_over_Py, errors, left=np.nan, right=np.nan)
+
+    def plot_errors_against(errors_by_slenderness, x_name, xlabel, save_path):
+        """One curve per slenderness ratio: radial error against P/Py or Hh/Mp (x_name), with the -5 % line,
+        the safe region (if wanted) and an L/r colorbar, then save."""
+        slenderness_values = sorted(errors_by_slenderness)
+        colors = plt.cm.viridis(np.linspace(0, 0.9, len(slenderness_values)))  # dark = stocky, light = slender
+
+        plt.figure(figsize=SSRC_FIGURE_SIZE)
+
+        for slenderness_ratio, color in zip(slenderness_values, colors):
+            points = errors_by_slenderness[slenderness_ratio]
+            plt.plot(points[x_name], points['errors'] * 100, color=color)
+
+        # Plot formatting
+        plt.axhline(0, color='black', linewidth=1)
+
+        # -5 % line (no legend entry), and the safe region (errors above -5 %) shaded up to the top of the plot if wanted
+        plt.axhline(-5, color='black', linestyle=':', linewidth=1)
+        if show_safe_region:
+            y_bottom, y_top = plt.ylim()
+            plt.axhspan(-5, y_top, color='green', alpha=0.15, zorder=0, label=r'Safe region ($\varepsilon$ > -5%)')
+            plt.ylim(y_bottom, y_top)
+            plt.legend(loc="best")  # only the safe region; the slenderness ratios are shown in the colorbar
+        plt.xlabel(xlabel)
+        plt.ylabel(r'Radial Error, $\varepsilon$ (%)')
+        plt.grid(True, alpha=0.3)
+
+        # Colorbar instead of a long legend: one color block per slenderness ratio, labeled with its L/r value
+        n = len(slenderness_values)
+        color_blocks = plt.cm.ScalarMappable(cmap=ListedColormap(colors), norm=BoundaryNorm(np.arange(n + 1), n))
+        colorbar = plt.colorbar(color_blocks, ax=plt.gca(), ticks=np.arange(n) + 0.5, fraction=0.05, pad=0.03)
+        colorbar.ax.set_yticklabels([f"{s:g}" for s in slenderness_values])
+        colorbar.ax.tick_params(length=0)
+        colorbar.set_label(r'$L/r$')
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
 
     #####################################################################
     # One plot per combination, one curve per slenderness ratio
     #####################################################################
 
     for (frame_name, bending_axis, no_of_stories, support, Leaning_column_load_ratio), errors_by_slenderness in curves.items():
-
-        slenderness_values = sorted(errors_by_slenderness)
 
         # Folder for this case: section / bending axis / stories / λ / support
         case_folder = os.path.join(save_folder, frame_name, f"{bending_axis}_axis", f"{no_of_stories}_stories",
@@ -853,65 +1117,21 @@ def plot_theta_vs_error_by_slenderness(json_file_path, test_analysis, benchmark_
         base_name = (f"{frame_name}_{bending_axis}_{no_of_stories}stories_{support_names[support]}"
                      f"_lambda{Leaning_column_load_ratio}_{test_analysis}")
 
-        #### Plot 1: one curve per slenderness ratio ####
-        colors = plt.cm.viridis(np.linspace(0, 0.9, len(slenderness_values)))  # dark = stocky, light = slender
+        #### Plot 1: errors against P/Py, one curve per slenderness ratio ####
+        plot_errors_against(errors_by_slenderness, 'P_over_Py', r'Axial Load Ratio, $P/P_y$',
+                            os.path.join(case_folder, f"{base_name}_P_over_Py_vs_error.png"))
 
-        plt.figure(figsize=SSRC_FIGURE_SIZE)
+        #### Plot 2: errors against Hh/Mp, one curve per slenderness ratio ####
+        plot_errors_against(errors_by_slenderness, 'Hh_over_Mp', r'Lateral Load Ratio, $Hh/M_p$',
+                            os.path.join(case_folder, f"{base_name}_Hh_over_Mp_vs_error.png"))
 
-        for slenderness_ratio, color in zip(slenderness_values, colors):
-            errors = errors_by_slenderness[slenderness_ratio]
-            plt.plot(theta_list, np.array(errors) * 100, color=color)
+        #### Plot 3: heat map against P/Py, one row per slenderness ratio, colored by error range ####
+        errors_on_grid = {slenderness_ratio: on_grid(points['P_over_Py'], points['errors'])
+                          for slenderness_ratio, points in errors_by_slenderness.items()}
+        plot_error_heatmap(P_grid, errors_on_grid, os.path.join(case_folder, f"{base_name}_P_over_Py_vs_error_heatmap.png"),
+                           xlabel=r'Axial Load Ratio, $P/P_y$')
 
-        # Plot formatting
-        plt.axhline(0, color='black', linewidth=1)
-
-        # Safe region: errors above -5 %, shaded from -5 % to the top of the plot
-        y_bottom, y_top = plt.ylim()
-        plt.axhspan(-5, y_top, color='green', alpha=0.15, zorder=0, label=r'Safe region ($\varepsilon$ > -5%)')
-        plt.ylim(y_bottom, y_top)
-        plt.xlabel(r'$\theta$ (degrees)')
-        plt.ylabel(r'Radial Error, $\varepsilon$ (%)')
-        plt.grid(True, alpha=0.3)
-
-        plt.legend(loc="best")  # only the safe region entry; the slenderness ratios are shown in the colorbar
-
-        # Colorbar instead of a long legend: one color block per slenderness ratio, labeled with its L/r value
-        n = len(slenderness_values)
-        color_blocks = plt.cm.ScalarMappable(cmap=ListedColormap(colors), norm=BoundaryNorm(np.arange(n + 1), n))
-        colorbar = plt.colorbar(color_blocks, ax=plt.gca(), ticks=np.arange(n) + 0.5, fraction=0.05, pad=0.03)
-        colorbar.ax.set_yticklabels([f"{s:g}" for s in slenderness_values])
-        colorbar.ax.tick_params(length=0)
-        colorbar.set_label(r'$L/r$')
-        plt.savefig(os.path.join(case_folder, f"{base_name}_theta_vs_error.png"), dpi=300, bbox_inches='tight')
-        plt.close()
-
-        #### Plot 2: heat map, one row per slenderness ratio, colored by error range ####
-        plot_error_heatmap(theta_list, errors_by_slenderness, os.path.join(case_folder, f"{base_name}_theta_vs_error_heatmap.png"))
-
-    #####################################################################
-    # Worst case over all selected files
-    #####################################################################
-
-    cases = list(curves)  # every (section, bending axis, stories, support, λ) that went into the worst case
-    sections = sorted({case[0] for case in cases})
-    axes = sorted({case[1] for case in cases})
-    stories = [str(n) for n in sorted({case[2] for case in cases})]
-    supports = [support_names[s] for s in sorted({case[3] for case in cases})]
-    lambdas = [f"{v:g}" for v in sorted({case[4] for case in cases})]
-
-    worst_folder = os.path.join(save_folder, "worst_case")
-    os.makedirs(worst_folder, exist_ok=True)
-    worst_name = (f"worst_case_{len(sections)}sections_{'+'.join(axes)}_{'+'.join(stories)}stories_{'+'.join(supports)}"
-                  f"_lambda{'+'.join(lambdas)}_{test_analysis}_theta_vs_error_heatmap.png")
-    plot_error_heatmap(theta_list, worst_errors, os.path.join(worst_folder, worst_name))
-
-    # Worst-case errors (%) as a table: one row per slenderness ratio, one column per theta (degrees)
-    slenderness_values = sorted(worst_errors)
-    worst_error_df = pd.DataFrame([worst_errors[s] * 100 for s in slenderness_values], index=slenderness_values, columns=theta_list)
-    worst_error_df.index.name = "L/r"
-    worst_error_df.columns.name = "theta_deg"
-
-    return worst_error_df
+    return curves
 
 
 def plot_interaction_diagrams_for_all_analyses_with_load_combo_info(json_file_path, use_original=True, save=True, show=True, analysis_types=None, load_combo_analysis=None, load_combo_L_over_D_ratio=None, load_combo_E_over_D_ratio=None):
@@ -1157,7 +1377,7 @@ def plot_governing_D_max_vs_E_over_D_for_all_analyses(json_file_path, save=True,
             if show: plt.show()
             plt.close(fig)
 
-def plot_theta_vs_del2_over_del1_for_all_analyses(json_file_path, cap=3, save=True, show=True):
+def plot_theta_vs_del2_over_del1_for_all_analyses(json_file_path, cap=5, save=True, show=False):
 
     Folder = Path(json_file_path)
     results = []
@@ -1224,6 +1444,167 @@ def plot_theta_vs_del2_over_del1_for_all_analyses(json_file_path, cap=3, save=Tr
 
     return results
 
+def plot_normalized_axial_load_vs_del2_over_del1_comparison(json_file_path, analysis_types, cap=5,
+                                            frame_names_list=None,
+                                            slenderness_ratios_list=None,
+                                            no_of_stories_list=None,
+                                            bending_axes_list=None,
+                                            support_list=None,
+                                            leaning_column_load_ratio_list=None,
+                                            save=True, show=False, figure_size=SSRC_FIGURE_SIZE):
+    """Axial load ratio P/Py (y-axis) against del2/del1 (x-axis) for all the selected cases in one figure, in the SSRC style.
+    P/Py = ALR_V * D_floor_intensity / (Fy * Ag), the same normalization as the interaction diagrams.
+    One case = one JSON file (section, axis, support, stories, lambda and L/r).
+    Colors show the cases and line styles the analyses. The legend only lists the details that differ between the cases.
+    Points with del2/del1 above cap are left out, so that very large values near instability do not squash the plot."""
+
+    plt.rcParams.update(SSRC_STYLE)
+    colors = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
+    line_styles = ['-', '--', ':', '-.']
+    legend_names = {"GNA_Notional_Loads": "GNA_NL"}
+    support_names = {"p": "Pinned", "f": "Fixed"}
+
+    cases = []        # one (details, del2/del1 results of each analysis) for every selected file
+    found_cases = []  # every case found in the folder that matches the filters
+    problems = []     # every requested case or result that was not found
+
+    for file_path in tqdm(sorted(Path(json_file_path).glob("*.json")), desc="Processing Frames", unit="frame"):
+        with open(file_path, "r", encoding="utf-8") as file:
+            content = json.load(file)
+        data = content['data']
+
+        #### Read structural parameters from json file ###
+        frame_name = data['column_section']['common_and_exceptions']['common'][0]
+        bending_axis = data['column_section']['common_and_exceptions']['common'][1]
+        no_of_stories = len(data["storey_height"])
+        support = data["support"]
+        Leaning_column_load_ratio = 0
+        if data["Leaning_column"]:
+            Leaning_column_load_ratio = data["Leaning_column_floor_load"] / data["D_floor_intensity"]
+        Leaning_column_load_ratio = round(Leaning_column_load_ratio, 2)
+        r = wide_flange_database[frame_name]["rx" if bending_axis == "x" else "ry"] * inch
+        slenderness_ratio = round(data["storey_height"][0] / r, 1)  # rounded to remove float noise
+        Base_vertical_load = data["D_floor_intensity"]
+        Fy = Material_Info[data['Steel_Grade']]['Fy']
+        Py = Fy * wide_flange_database[frame_name]['A'] * inch**2
+
+        #### Filter for the lists if provided ####
+        matches_filter = (
+                        (frame_names_list is None or frame_name in frame_names_list)
+                        and (slenderness_ratios_list is None or slenderness_ratio in slenderness_ratios_list)
+                        and (no_of_stories_list is None or no_of_stories in no_of_stories_list)
+                        and (bending_axes_list is None or bending_axis in bending_axes_list)
+                        and (support_list is None or support in support_list)
+                        and (leaning_column_load_ratio_list is None or Leaning_column_load_ratio in leaning_column_load_ratio_list)
+                        )
+        if not matches_filter:
+            continue
+
+        details = {'section': frame_name, 'axis': bending_axis, 'support': support, 'stories': no_of_stories,
+                   'lambda': Leaning_column_load_ratio, 'slenderness': slenderness_ratio}
+        found_cases.append(details)
+
+        #### Check that every analysis has del2/del1 results in this file ####
+        missing_analyses = [analysis for analysis in analysis_types
+                            if analysis not in content or 'del2_over_del1_results' not in content[analysis]]
+        if missing_analyses:
+            problems.append(f"No del2/del1 results for {', '.join(missing_analyses)} in {file_path.name}")
+            continue
+
+        # For each analysis: the axial load ratio P/Py and del2/del1 of every point on its interaction diagram
+        results = {}
+        for analysis in analysis_types:
+            del2_over_del1_results = content[analysis]['del2_over_del1_results']
+            P_over_Py = [ALR_V * Base_vertical_load / Py for ALR_V in del2_over_del1_results['ALR_V']]
+            results[analysis] = (P_over_Py, del2_over_del1_results['del2_over_del1'])
+        cases.append((details, results))
+
+    #### Stop if any requested case or result was not found ####
+    # Every combination of the lists that were given must have a json file
+    requested = {'section': frame_names_list, 'stories': no_of_stories_list, 'axis': bending_axes_list,
+                 'support': support_list, 'slenderness': slenderness_ratios_list, 'lambda': leaning_column_load_ratio_list}
+    given = {name: values for name, values in requested.items() if values is not None}
+    found = {tuple(case[name] for name in given) for case in found_cases}
+    for combination in itertools.product(*given.values()):
+        if combination not in found:
+            problems.append("No json file for " + ", ".join(f"{name} = {value}" for name, value in zip(given, combination)))
+
+    if problems:
+        raise ValueError(f"{len(problems)} requested results were not found:\n" + "\n".join(problems))
+    if not cases:
+        raise ValueError("No json files match the selected filters")
+
+    #####################################################################
+    # One figure: color = case, line style = analysis
+    #####################################################################
+
+    cases.sort(key=lambda case: tuple(case[0].values()))  # e.g. in order of slenderness ratio, not of file name
+
+    # More cases than colors: use a color scale instead, so that every case keeps its own color
+    case_colors = colors if len(cases) <= len(colors) else plt.cm.viridis(np.linspace(0, 0.9, len(cases)))
+
+    plt.figure(figsize=figure_size)
+    for case_number, (details, results) in enumerate(cases):
+        for i, analysis in enumerate(analysis_types):
+            P_over_Py = np.array(results[analysis][0], dtype=float)
+            del2_over_del1 = np.array(results[analysis][1], dtype=float)
+            below_cap = del2_over_del1 <= cap  # points above the cap (near instability) are left out
+            plt.plot(del2_over_del1[below_cap], P_over_Py[below_cap], color=case_colors[case_number],
+                     linestyle=line_styles[i % len(line_styles)], marker="o", markersize=1.5)  # line and its points
+
+    plt.xlabel(r'$\Delta_2/\Delta_1$')
+    plt.ylabel(r'Axial Load Ratio, $P/P_y$')
+    plt.grid(True, alpha=0.3)
+
+    # Legend: one colored entry per case (only the details that differ between the cases), one black entry per analysis
+    def describe(key, value):
+        """Text for one detail of a case in the legend."""
+        if key == 'axis':
+            return f"{value}-axis"
+        if key == 'support':
+            return support_names[value]
+        if key == 'stories':
+            return f"{value} {'story' if value == 1 else 'stories'}"
+        if key == 'lambda':
+            return f"LCLR {value:g}"
+        if key == 'slenderness':
+            return rf"$L/r$ = {value:g}"
+        return value  # section
+
+    differing_keys = [key for key in cases[0][0] if len({details[key] for details, _ in cases}) > 1]
+    if differing_keys:
+        for case_number, (details, _) in enumerate(cases):
+            plt.plot([], [], color=case_colors[case_number], label=", ".join(describe(key, details[key]) for key in differing_keys))
+    if len(analysis_types) > 1:
+        for i, analysis in enumerate(analysis_types):
+            plt.plot([], [], color='black', linestyle=line_styles[i % len(line_styles)],
+                     label=legend_names.get(analysis, analysis))
+    if differing_keys or len(analysis_types) > 1:
+        plt.legend(loc="best")
+
+    #### Save, with every filter in the file name ####
+    if save:
+        def name_part(values):
+            """Text for one filter in the file name: All, or the values joined by +."""
+            return "All" if values is None else "+".join(str(v) for v in values)
+
+        section_text = name_part(frame_names_list)
+        if frame_names_list is not None and len(frame_names_list) > 1:
+            section_text = f"{len(frame_names_list)}sections"
+        file_name = (f"{section_text}_axis_{name_part(bending_axes_list)}_stories_{name_part(no_of_stories_list)}"
+                     f"_support_{name_part(support_list)}_LCLR_{name_part(leaning_column_load_ratio_list)}"
+                     f"_SR_{name_part(slenderness_ratios_list)}_P_over_Py_vs_del2_over_del1")
+        save_folder = os.path.join("Column_Results", "P_over_Py_vs_del2_over_del1")
+        os.makedirs(save_folder, exist_ok=True)
+        for extension in ["png", "pdf", "svg"]:
+            plt.savefig(os.path.join(save_folder, f"{file_name}.{extension}"), dpi=300, bbox_inches="tight")
+
+    if show:
+        plt.show()
+    plt.close()
+
+    return cases
+
 def plot_theta_vs_error_all_analyses(json_file_path, benchmark_analysis, test_analyses):
 
     Folder = Path(json_file_path)
@@ -1268,218 +1649,6 @@ def plot_theta_vs_error_all_analyses(json_file_path, benchmark_analysis, test_an
         plt.savefig(os.path.join(save_folder, f"{frame_id}_theta_vs_error.png"), dpi=300, bbox_inches='tight')
         plt.close()
 
-def structural_parameter_vs_radial_error_multiple(json_file_path, analysis_types, PARAMETER='slenderness_ratio', plot_interaction_diagram=False,
-                                      frame_names_list=None,
-                                      storey_heights_list=None,
-                                      no_of_stories_list=None,
-                                      bending_axes_list=None,
-                                      support_list=None, **kwargs):
-
-    if len(analysis_types) < 2:
-        print(analysis_types)
-        raise ValueError("At least two analysis types must be provided.")
-
-    analysis1 = analysis_types[0]
-
-    save_folder=os.path.join("Column_Results",f"parametric{PARAMETER} vs max radial error")
-    results_data = []
- 
-    Folder=Path(json_file_path)
-    for file_path in Folder.iterdir():
-        with open(file_path, "r", encoding="utf-8") as file:
-            content = file.read()
-        content=json.loads(content)
-
-        #### Read structural parameters from json file ###
-        frame_id = content['data']['Frame_id']
-        frame_name = content['data']['column_section']['common_and_exceptions']['common'][0]  ### !!!! This works only for MFColumn Results
-        bending_axis = content['data']['column_section']['common_and_exceptions']['common'][1]### !!!! This works only for MFColumn Results
-        storey_height = content['data']["storey_height"][0]
-        no_of_stories = len(content['data']["storey_height"])
-        support = content['data']["support"]
-
-        #### Filter for the lists if provided ####
-        matches_filter = (
-                        (frame_names_list is None or frame_name in frame_names_list)
-                        and (storey_heights_list is None or storey_height in storey_heights_list)
-                        and (no_of_stories_list is None or no_of_stories in no_of_stories_list)
-                        and (bending_axes_list is None or bending_axis in bending_axes_list)
-                        and (support_list is None or support in support_list)
-                        )
-
-        if not matches_filter:
-            continue
-
-        ##### Get section properties from aisc database ####
-        r=(wide_flange_database[frame_name]['rx'] if bending_axis=='x' else wide_flange_database[frame_name]['ry'])* inch
-
-
-        # Extract ALR values for reference analysis
-        analysis1_ALR_H = content[analysis1]['Original_ALR_H']
-        analysis1_ALR_V = content[analysis1]['Original_ALR_V']
-    
-        analysis1_interaction_diagram = InteractionDiagram2d(analysis1_ALR_H, analysis1_ALR_V)
-
-
-        #####################################################################
-        # Compare analysis1 with every other analysis provided
-        #####################################################################
-
-        for analysis2 in analysis_types[1:]:
-
-            analysis2_ALR_H = content[analysis2]['Original_ALR_H']
-            analysis2_ALR_V = content[analysis2]['Original_ALR_V']
-
-            analysis2_interaction_diagram = InteractionDiagram2d(analysis2_ALR_H, analysis2_ALR_V)
-            
-            theta_list = np.linspace(0, 90, 1000) 
-            errors = analysis1_interaction_diagram.compare_two(analysis2_interaction_diagram, theta_list, degrees=True)
-
-            # plt.figure(figsize=(7, 6))
-            # plt.plot(theta_list, errors)
-            # plt.xlabel('Theta (radians)')
-            # plt.ylabel('Radial Error')
-            # plt.title(f'Radial Error vs Theta ({analysis1} vs {analysis2})')
-            # plt.grid()
-            # plt.show()
-
-            # input()
-            
-
-            max_positive_error=np.max(errors)
-            id_max_positive=np.argmax(errors)
-            min_negative_error=np.min(errors)
-            id_min_negative=np.argmin(errors)
-            theta_min_error = theta_list[id_min_negative]
-            theta_max_error = theta_list[id_max_positive]
-
-            d_min=analysis2_interaction_diagram.radial_distance(theta_min_error, degrees=True)
-            d_max=analysis1_interaction_diagram.radial_distance(theta_max_error,degrees=True)
-
-
-            if plot_interaction_diagram:
-
-                fig_interaction, ax = plt.subplots(figsize=(7, 6))
-                plt.sca(ax)
-
-                analysis1_interaction_diagram.plot('-r', label=analysis1)
-                analysis2_interaction_diagram.plot('-b', label=analysis2)
-
-                x_min=[0,d_min*np.cos(np.radians(theta_min_error))]
-                y_min=[0,d_min*np.sin(np.radians(theta_min_error))]
-
-                x_max=[0,d_max*np.cos(np.radians(theta_max_error))]
-                y_max=[0,d_max*np.sin(np.radians(theta_max_error))]
-
-                ax.plot(x_min, y_min, color='green', linestyle='--', linewidth=2, label=f'Max Unconservative Error ({min_negative_error:.4f})')
-
-                ax.plot(x_max, y_max, color='magenta', linestyle='-.', linewidth=2, label=f'Max Conservative Error ({max_positive_error:.4f})')
-
-                plt.legend()
-                plt.title(f'Interaction Diagram for Frame {frame_id}')
-                plt.xlabel('ALR_H')
-                plt.ylabel('ALR_V')
-                plt.grid()
-                interaction_diagram_save_path=os.path.join("Column_Results/Analysis_History", f"{frame_id}")
-                os.makedirs(interaction_diagram_save_path, exist_ok=True)
-                plt.savefig(os.path.join(interaction_diagram_save_path, f'interaction_diagram_{frame_id}_{analysis1}_vs_{analysis2}.png'))
-                plt.close()
-
-            if PARAMETER.lower()=='slenderness_ratio':
-                parameter = storey_height / r
-            
-            # Store data as dictionary for DataFrame
-            results_data.append({
-                'frame': frame_id,
-                'section': frame_name,
-                'axis': bending_axis,
-                'stories': no_of_stories,
-                'height': storey_height,
-                'support': support,
-                'radius_of_gyration': r,
-                f'{PARAMETER}': parameter,
-                'comparison': f'{analysis1} vs {analysis2}',
-                'max_positive_error': max_positive_error,
-                'min_negative_error':min_negative_error
-            })
-    
-    # Create DataFrame from results
-    results_df = pd.DataFrame(results_data)
-    
-    # Define hover data with formatting
-    hover_data_config = {
-        'section': True, 
-        'axis': True, 
-        'stories': True, 
-        'height': ':.3f',
-        'support': True,
-        'radius_of_gyration': ':.3f',
-        f'{PARAMETER}': ':.3f',
-        'comparison': True,
-        'max_positive_error': ':.6f',
-        'min_negative_error':':.6f'
-    }
-
-
-    #####################################################################
-    # Create one scatter plot for each comparison and combine them
-    #####################################################################
-
-    fig = None
-
-    colors = px.colors.qualitative.Plotly
-
-    for i, analysis2 in enumerate(analysis_types[1:]):
-
-        comparison_name = f'{analysis1} vs {analysis2}'
-
-        comparison_df = results_df[
-            results_df['comparison'] == comparison_name
-        ]
-
-        temp_fig = my_scatter_plot(
-            comparison_df, 
-            x_col=f'{PARAMETER}',
-            y_col='min_negative_error',
-            hover_data=hover_data_config,
-            xlabel=f'{PARAMETER}',
-            ylabel='Minimum Radial Error',
-            title=f'{PARAMETER} vs Radial Error ({analysis1} > Other Analyses)'
-        )
-
-        # Give this comparison its own color and legend name
-        for trace in temp_fig.data:
-            trace.name = comparison_name
-            trace.showlegend = True
-            trace.marker.color = colors[i % len(colors)]
-
-        # First comparison becomes the main figure
-        if fig is None:
-            fig = temp_fig
-
-        # Add subsequent comparisons to the same figure
-        else:
-            for trace in temp_fig.data:
-                fig.add_trace(trace)
-
-
-    os.makedirs(save_folder, exist_ok=True)
-    
-    # Define common base filename
-    base_filename = f"{PARAMETER}_vs_min_radial_error_{analysis1}_vs_{'_'.join(analysis_types[1:])}"
-    
-    # 1. Save as interactive HTML 
-    html_path = os.path.join(save_folder, f"{base_filename}.html")
-    fig.write_html(html_path)
-    print(f"Interactive plot saved to: {html_path}")
-    
-    png_path = os.path.join(save_folder, f"{base_filename}.png")
-    
-    fig.write_image(png_path, width=1000, height=600) 
-    print(f"Static PNG image saved to: {png_path}")
-    fig.show()
-    
-    return results_df, fig
 
 def plot_slenderness_ratio_vs_del2_over_del1_vs_error_contour_plots(
     json_file_path, benchmark_analysis, test_analysis,
@@ -1731,32 +1900,55 @@ def plot_error_vs_del2_over_del1(json_file_path, test_analysis, benchmark_analys
         heatmap_path = os.path.join(case_folder, f"{base_name}_heatmap.png") if save else None
         plot_error_heatmap(x_grid, errors_on_grid, heatmap_path, xlabel=r'$\Delta_2/\Delta_1$', show=show)
 
+
+
 if __name__ == "__main__":
     json_file_path="Column_Results/json_files_copy"
-    theta_list=np.linspace(0,90,181)
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
-    # column_section_names=['W14X43','W14X730''W40X392']
-    plot_interaction_diagrams_for_all_analyses(json_file_path)
-    #plot_interaction_diagrams_for_all_analyses_with_exit_messages(json_file_path,analysis_types=None)
-    # for section in column_section_names:
-    #     plot_theta_vs_error_by_slenderness(json_file_path,test_analysis='GNA',benchmark_analysis='GMNIA',frame_names_list=[section],slenderness_ratios_list=[20,30,40,50,60,70],
-    #                                     no_of_stories_list=[1],bending_axes_list=['x'],support_list=['p'],leaning_column_load_ratio_list=[0],theta_min_deg=87,theta_max_deg=90)
+    column_section_names=['W14X311']
+    column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
+    # column_section_names=['W14X120','W14X311','W14X730','W18X311','W40X392','W40X593']
+    column_section_names=['W14X311']
+    # plot_interaction_diagrams_for_all_analyses(json_file_path)
+
+    # results=structural_parameter_vs_radial_error_multiple_temp(json_file_path,analysis_types=['GMNIA','GNA','GNA_Notional_Loads'],PARAMETER='slenderness_ratio',plot_interaction_diagram=False,
+    #                                                     frame_names_list=column_section_names,
+    #                                                         no_of_stories_list=[1],bending_axes_list=['x'],slenderness_ratios_list=[10,20,30,40,50,60,70,80,90,100],
+    #                                                         support_list=['f'],leaning_column_load_ratio_list=[0,1,2]) 
+
+    # results=structural_parameter_vs_radial_error_multiple_temp(json_file_path,analysis_types=['GMNIA','GNA','GNA_Notional_Loads'],PARAMETER='slenderness_ratio',plot_interaction_diagram=False,
+    #                                                     frame_names_list=column_section_names,
+    #                                                         no_of_stories_list=[1],bending_axes_list=['x'],slenderness_ratios_list=[10,20,30,40,50,60,70,80,90,100],
+    #                                                         support_list=['p'],leaning_column_load_ratio_list=[0,1,2,3],figure_size=SSRC_FIGURE_SIZE_LARGE) 
+    
+    # plot_normalized_axial_load_vs_del2_over_del1_comparison(json_file_path, analysis_types=['GNA','GNA_Notional_Loads'],
+    #                                         frame_names_list=['W14X311'],cap=3, slenderness_ratios_list=[ 40],bending_axes_list=['x'],support_list=['p'],
+    #                                         no_of_stories_list=[1], leaning_column_load_ratio_list=[0], show=False)
+
+
+
+    plot_normalized_axial_load_vs_error_by_slenderness(json_file_path,test_analysis='GNA',benchmark_analysis='GMNIA',frame_names_list=column_section_names,slenderness_ratios_list=[10,20,30,40,50,60,70,80,90,100],
+                                        no_of_stories_list=[1],bending_axes_list=['x'],support_list=['p'],leaning_column_load_ratio_list=[1],no_of_points=1000,show_safe_region=False)
         
-    #     plot_theta_vs_error_by_slenderness(json_file_path,test_analysis='GNA',benchmark_analysis='GMNIA',frame_names_list=[section],slenderness_ratios_list=[20,30,40,50,60,70,80,90,100],
-    #                                     no_of_stories_list=[1],bending_axes_list=['x'],support_list=['f'],leaning_column_load_ratio_list=[0],theta_min_deg=70,theta_max_deg=90)
-
-    #     plot_theta_vs_error_by_slenderness(json_file_path,test_analysis='GNA',benchmark_analysis='GMNIA',frame_names_list=[section],slenderness_ratios_list=[20,30,40,50,60,70,80,90,100],
-    #                                     no_of_stories_list=[1],bending_axes_list=['y'],support_list=['p'],leaning_column_load_ratio_list=[0],theta_min_deg=70,theta_max_deg=90)
-
-    #     plot_theta_vs_error_by_slenderness(json_file_path,test_analysis='GNA',benchmark_analysis='GMNIA',frame_names_list=[section],slenderness_ratios_list=[20,30,40,50,60,70,80,90,100],
-    #                                     no_of_stories_list=[1],bending_axes_list=['y'],support_list=['f'],leaning_column_load_ratio_list=[0],theta_min_deg=70,theta_max_deg=90)
 
 
     # compute_del2_over_del1(json_file_path,theta_list)
 
     # for section in column_section_names:
-    #     plot_error_vs_del2_over_del1(json_file_path, test_analysis='GNA', cap=3,
-    #                              frame_names_list=section, slenderness_ratios_list=[20,30,40,50,60,70,80,90,100],
-    #                              no_of_stories_list=[1], bending_axes_list=['x'],
-    #                              support_list=['p'], leaning_column_load_ratio_list=[0])
+    #     plot_error_vs_del2_over_del1(json_file_path, test_analysis='GNA', cap=200,
+    #                              frame_names_list=[section], slenderness_ratios_list=[20,30,40,50,60,70,80,90,100],
+    #                              no_of_stories_list=[1], bending_axes_list=['y'],
+    #                              support_list=['f'], leaning_column_load_ratio_list=[0])
         
+
+#     plot_interaction_diagram_comparison(json_file_path, [
+
+#         {"frame_name": "W14X730", "bending_axis": "x", "no_of_stories": 1, "support": "p",
+#         "slenderness_ratio": 20, "Leaning_column_load_ratio": 0},
+#         {"frame_name": "W14X730", "bending_axis": "x", "no_of_stories": 1, "support": "p",
+#         "slenderness_ratio": 30, "Leaning_column_load_ratio": 0},
+#         {"frame_name": "W14X730", "bending_axis": "x", "no_of_stories": 1, "support": "p",
+#         "slenderness_ratio":40, "Leaning_column_load_ratio": 0},
+# ],
+#         analysis_types=['GNA','GMNIA']) 
+
