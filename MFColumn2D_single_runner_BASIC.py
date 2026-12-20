@@ -1,18 +1,18 @@
 from MFColumn2D import MFColumn_2D 
 from Analysis_config import Analysis_Info
 from Materials_config import Material_Info
-from helpers import Steel_Material,save_analysis_history_figures
+from helpers import Steel_Material,save_analysis_history_figures,wide_flange_database,inch
 import os
 
 
 Frame_id= "Trial_MFColumn_2D"
 column_section_name='W40X392'
 bending_axes='x'
-story_height=8.179
+slenderness_ratio=40
 no_of_stories=1
 support='p'
 Material='50_ksi'  # Options: '36_ksi', '50_ksi'
-Analysis_type='GMNIA'
+Analysis_type='DAM'    ###@verify DAM has been added to analysis config
 wind_load_dirn='left'
 initial_out_of_straightness_dirn = 'left'
 
@@ -29,6 +29,11 @@ This chunk reads the details of the material form Materials_config.py.
 Material_dict=Material_Info[str(Material)]
 Steel=Steel_Material(mat_tag=2,E=Material_dict['E'],Fy=Material_dict['Fy'])
 
+'''
+Story height from the slenderness ratio, the same way as check_and_create_new_entries_in_column_config_file in helpers.py
+'''
+r = wide_flange_database[column_section_name]["rx" if bending_axes == 'x' else "ry"] * inch
+story_height = round(float(slenderness_ratio * r), 3)
 
 details_dict = {
     "storey_height": [story_height]*no_of_stories,
@@ -41,8 +46,8 @@ details_dict = {
     "load_combination_multipliers": [1, 0, 0, 1],
     "Frame_id": Frame_id,
     "Material_obj": Steel,
-    "Steel_Grade": "50_ksi",
-    "support": "f",
+    "Steel_Grade": Material,
+    "support": support,
     "D_floor_intensity": 1000.0,
     "D_roof_intensity": 1000.0,
     "L_floor_intensity": 0.0,
@@ -56,6 +61,7 @@ details_dict = {
     "Notional_load": Analysis_dict["Notional_load"],
     "Geometric_Imperfection": Analysis_dict["Geometric_Imperfection"],
     "P_M_M_interaction_limit":Analysis_dict["P_M_M_interaction_limit"],
+    "use_tau_b":Analysis_dict["use_tau_b"],
     "geometric_imperfection_ratio": 0.002,
     "initial_out_of_straightness_ratio": 0.001,
     "nip": 5,
@@ -77,7 +83,7 @@ Frame.create_distorted_nodes_and_element_connectivity()
 Frame.build_ops_model()
 
 vertical_load_scale=1
-lateral_load_scale=1
+lateral_load_scale=0
 tolerance=1e-6
 iterations=10
 control_dir='V'
@@ -90,12 +96,19 @@ This line makes a new folder with a name 'frame_name' inside 'Column_Results'
 '''
 analysis_folder = os.path.join('Column_Results', Frame_id, Analysis_type,control_dir)
 os.makedirs(analysis_folder, exist_ok=True)
-results,fail_during_LCA =Frame.run_displacement_controlled_analysis(target_disp=1,steps=100000,plot_defo=False,num_steps_LCA=50, 
-                                                      analysis=proportional_or_not,
-                                                      vertical_load_scale=vertical_load_scale,
-                                                      lateral_load_scale=lateral_load_scale,
-                                                      control_dir=control_dir,try_smaller_steps=False,
-                                                      live_plot=False,tolerance=tolerance,iterations=iterations)  
+analysis_settings=dict(target_disp=1,steps=100000,plot_defo=False,num_steps_LCA=50,
+                       analysis=proportional_or_not,
+                       vertical_load_scale=vertical_load_scale,
+                       lateral_load_scale=lateral_load_scale,
+                       control_dir=control_dir,try_smaller_steps=False,
+                       live_plot=False,tolerance=tolerance,iterations=iterations)
+
+if Frame.use_tau_b:
+    print('running with tau_b idea')
+    results,fail_during_LCA,tau_b=Frame.run_with_converged_tau_b(**analysis_settings)
+    print('Converged tau_b of each member:', tau_b)
+else:
+    results,fail_during_LCA =Frame.run_displacement_controlled_analysis(**analysis_settings)
 
 save_analysis_history_figures(
     parent_folder=analysis_folder,
