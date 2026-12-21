@@ -516,9 +516,17 @@ class Structures_2D:
                 raise ValueError("tau_b is only for elastic analysis (Elastic_analysis=True)")
             print('Inside_tau_b')
             # A and I of the I_shape (AISC table values, with fillets)
-            # @todo - the fiber section has no fillets; decide which A and I to use here
-            A = section_obj.A
-            I = section_obj.Ix if bending_axis == 'x' else section_obj.Iy
+            # @verify - the fiber section has no fillets; decide which A and I to use here
+            # A and I of the plates (no fillets), with the same formulas as I_shape, so the same plates as the fiber section
+            d, tw, bf, tf = section_obj.d, section_obj.tw, section_obj.bf, section_obj.tf
+            A = 2 * bf * tf + (d - 2 * tf) * tw
+            if bending_axis == 'x':
+                flange = (bf * tf**3) / 12 + (bf * tf) * ((d - tf) / 2)**2
+                web = (tw * (d - 2 * tf)**3) / 12
+            else:
+                flange = (tf * bf**3) / 12
+                web = ((d - 2 * tf) * tw**3) / 12
+            I = 2 * flange + web
             print('tau_b')
             self.tau_b_of_element(element_tag)
             print(self.tau_b_of_element(element_tag))
