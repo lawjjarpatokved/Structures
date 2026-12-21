@@ -102,7 +102,7 @@ def MF_2D_runner(Frame_number,Analysis_type,tolerance,iterations,control_dir='L'
                            lateral_load_scale=lateral_load_scale,vertical_load_scale=vertical_load_scale,
                            analysis=ops_anlaysis,tolerance=tolerance,iterations=iterations)
     if Frame.use_tau_b:
-        results,fail_during_LCA,tau_b=Frame.run_with_converged_tau_b(**analysis_settings)
+        results,fail_during_LCA,tau_b=Frame.run_displacement_controlled_analysis_with_converged_tau_b(**analysis_settings)
         results.tau_b=tau_b     # converged tau_b of each member, {member_tag: tau_b}
     else:
         results,fail_during_LCA=Frame.run_displacement_controlled_analysis(**analysis_settings)

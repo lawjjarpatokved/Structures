@@ -105,7 +105,7 @@ analysis_settings=dict(target_disp=1,steps=100000,plot_defo=False,num_steps_LCA=
 
 if Frame.use_tau_b:
     print('running with tau_b idea')
-    results,fail_during_LCA,tau_b=Frame.run_with_converged_tau_b(**analysis_settings)
+    results,fail_during_LCA,tau_b=Frame.run_displacement_controlled_analysis_with_converged_tau_b(**analysis_settings)
     print('Converged tau_b of each member:', tau_b)
 else:
     results,fail_during_LCA =Frame.run_displacement_controlled_analysis(**analysis_settings)

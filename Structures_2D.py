@@ -1356,7 +1356,7 @@ class Structures_2D:
                                                        initial_out_of_straightness_dirn=self.initial_out_of_straightness_dirn)
         tau_b = self.tau_b      # 1, unless this frame uses tau_b
         if self.use_tau_b:
-            drift_with_second_order_effects,results,fail_during_LCA,tau_b=Second_order_frame.run_load_controlled_with_converged_tau_b(**load_settings)
+            drift_with_second_order_effects,results,fail_during_LCA,tau_b=Second_order_frame.run_load_controlled_analysis_with_converged_tau_b(**load_settings)
         else:
             Second_order_frame.generate_Nodes_and_Element_Connectivity()
             Second_order_frame.create_distorted_nodes_and_element_connectivity()
