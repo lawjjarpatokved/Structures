@@ -1338,113 +1338,107 @@ class Structures_2D:
         return self.initial_out_of_straightness_dirn    
                  
     def get_del2_over_del1(self,vertical_load_scale=1, lateral_load_scale=1):
-        print('Second order Frame')
-        # print(self)
+        """del2/del1: the largest ratio of second-order to first-order storey drift at the given loads.
+        With use_tau_b, both analyses use the tau_b found from the second-order axial forces at these loads (AISC C2.3)."""
+        load_settings = dict(vertical_load_scale=vertical_load_scale, lateral_load_scale=lateral_load_scale, plot=False)
+
         Second_order_frame=self.rebuild_with_overrides(Second_order_effects=True,
-                                                       Residual_Stress=False,
                                                        Elastic_analysis=True,
-                                                       stiffness_reduction=0.8,
-                                                       strength_reduction=1,
-                                                       Geometric_Imperfection=False,
-                                                       geometric_imperfection_ratio=1/500,
-                                                       use_tau_b=False,
-                                                       Notional_load=False,
-                                                       wind_load_dirn=self.wind_load_dirn)
-        # print(Second_order_frame.Second_order_effects)
-        # print(Second_order_frame.Geometric_Imperfection)
-        # print(Second_order_frame.geometric_imperfection_ratio)
-        # print(Second_order_frame.Notional_load)
-        # print(Second_order_frame.stiffness_reduction)
-        # print(Second_order_frame.strength_reduction)
-        # print(Second_order_frame.Residual_Stress)
-        # print(Second_order_frame.Elastic_analysis)
-        
-        Second_order_frame.generate_Nodes_and_Element_Connectivity()
-        Second_order_frame.create_distorted_nodes_and_element_connectivity()
-        Second_order_frame.build_ops_model()
-        drift_with_second_order_effects,results,fail_during_LCA=Second_order_frame.run_load_controlled_anlaysis(vertical_load_scale=vertical_load_scale,lateral_load_scale=lateral_load_scale,plot=False)
+                                                       wind_load_dirn=self.wind_load_dirn,
+                                                       initial_out_of_straightness_dirn=self.initial_out_of_straightness_dirn)
+        tau_b = self.tau_b      # 1, unless this frame uses tau_b
+        if self.use_tau_b:
+            drift_with_second_order_effects,results,fail_during_LCA,tau_b=Second_order_frame.run_load_controlled_with_converged_tau_b(**load_settings)
+        else:
+            Second_order_frame.generate_Nodes_and_Element_Connectivity()
+            Second_order_frame.create_distorted_nodes_and_element_connectivity()
+            Second_order_frame.build_ops_model()
+            drift_with_second_order_effects,results,fail_during_LCA=Second_order_frame.run_load_controlled_anlaysis(**load_settings)
 
         if results.lowest_eigenvalue[-1]<0:
             print('Warning: The lowest eigenvalue is negative, which indicates that the structure has gone past elastic critical buckling limit. So the drift is treated as infinite.')
             drift_with_second_order_effects = [float('inf')] * len(drift_with_second_order_effects)
-        print('drift_with_second_order_effects',drift_with_second_order_effects)
-        # print(self)
 
-        # input('Press Enter to continue...')
-        print('First order Frame')
+        # First-order frame with the same stiffness as the second-order frame, so the same tau_b
         First_order_frame=self.rebuild_with_overrides(Second_order_effects=False,
-                                                       Residual_Stress=False,
-                                                       Elastic_analysis=True,
-                                                       stiffness_reduction=0.8,
-                                                       strength_reduction=1,
-                                                       Geometric_Imperfection=False,
-                                                       geometric_imperfection_ratio=1/500,
-                                                       use_tau_b=False,
-                                                       Notional_load=False,
-                                                       wind_load_dirn=self.wind_load_dirn)
-        # print(First_order_frame.Second_order_effects)
-        # print(First_order_frame.Geometric_Imperfection)
-        # print(First_order_frame.geometric_imperfection_ratio)
-        # print(First_order_frame.Notional_load)
-        # print(First_order_frame.stiffness_reduction)
-        # print(First_order_frame.strength_reduction)
-        # print(First_order_frame.Residual_Stress)
-        # print(First_order_frame.Elastic_analysis)
-        
+                                                      Elastic_analysis=True,
+                                                      tau_b=tau_b,
+                                                      wind_load_dirn=self.wind_load_dirn,
+                                                      initial_out_of_straightness_dirn=self.initial_out_of_straightness_dirn)
         First_order_frame.generate_Nodes_and_Element_Connectivity()
         First_order_frame.create_distorted_nodes_and_element_connectivity()
         First_order_frame.build_ops_model()
-        drift_with_first_order_effects,results,fail_during_LCA=First_order_frame.run_load_controlled_anlaysis(vertical_load_scale=vertical_load_scale,lateral_load_scale=lateral_load_scale,plot=False)
+        drift_with_first_order_effects,results,fail_during_LCA=First_order_frame.run_load_controlled_anlaysis(**load_settings)
         if results.lowest_eigenvalue[-1]<0:
-            raise Exception('Warning: Got negative eigenvalue for 1st order elastic analysis while calculating del2_over_del1.')        
-        print('drift_with_first_order_effects',drift_with_first_order_effects)
-        # input('Press Enter to continue...')
+            raise Exception('Warning: Got negative eigenvalue for 1st order elastic analysis while calculating del2_over_del1.')
 
         del2_over_del1=[]
         for i in range(len(drift_with_first_order_effects)):
             del2_over_del1.append(drift_with_second_order_effects[i]/drift_with_first_order_effects[i])
-        print('del2_over_del1',del2_over_del1)
-        
+
         return max(del2_over_del1)
 
-    def tau_b_at_limit_point(self, results, alpha=1.0):
-        """tau_b of every member (AISC 360-22, C2.3) from its axial force Pr at the limit point of an analysis.
-        Returns a dictionary {member_tag: tau_b} that can be passed to rebuild_with_overrides(tau_b=...)."""
-        # Axial force of every element at the limit point, interpolated between the two steps around it
-        ind, x = results.limit_point_index, results.limit_point_fraction
-        print(results.Element_Forces)
-        print(ind,x)
-        # input()
-        step = results.Element_Forces[ind]
-        print(step)
-        next_step = results.Element_Forces[ind + 1] if x > 0 else step
-        print(next_step)
-        axial_force = {ele_tag: abs(forces[0] + (next_forces[0] - forces[0]) * x)
-                       for (ele_tag, forces), (_, next_forces) in zip(step, next_step)}
-        print(axial_force)
-
+    def tau_b_from_axial_forces(self, axial_force, alpha=1.0):
+        """tau_b of every member (AISC 360-22, C2.3) from the axial forces of its elements, axial_force = {ele_tag: |P|}.
+        Pr of a member is the largest axial force among its elements. Returns a dictionary {member_tag: tau_b}."""
         section_of_element = {ele[0]: ele[3] for ele in self.all_element_connectivity_section_and_bending_axes_detail}
-        print(section_of_element)
-        # input()
+
         tau_b = {}
-        print(self.member_list)
         for member in self.member_list:
             member_tag, element_tags = member[0], member[1:]
             Pr = max(axial_force[ele_tag] for ele_tag in element_tags)     # largest axial force along the member
-            print(Pr)
-            # input()
             section_obj = self.sections[section_of_element[element_tags[0]]]
-            Pns = section_obj.Fy * section_obj.A   
-            print(section_obj.Fy,section_obj.A)   
-            print(Pns)   
-            # input()                  # nominal Fy, nonslender section
-            ratio = alpha * Pr / Pns   #@todo now only works for LRFD
+            Pns = section_obj.Fy * section_obj.A                           # nominal Fy, nonslender section
+            ratio = alpha * Pr / Pns
             if ratio > 1:
                 raise ValueError(f"Member {member_tag}: alpha*Pr/Pns = {ratio:.3f} > 1, so tau_b cannot be computed")
             tau_b[member_tag] = 1.0 if ratio <= 0.5 else 4 * ratio * (1 - ratio)
         return tau_b
 
-    def run_with_converged_tau_b(self, tau_b_tolerance=1e-3, max_iterations=20, initial_tau_b=1, **analysis_kwargs):
+    def tau_b_at_limit_point(self, results, alpha=1.0):
+        """tau_b of every member from its axial force at the limit point of a displacement controlled analysis.
+        Returns a dictionary {member_tag: tau_b} that can be passed to rebuild_with_overrides(tau_b=...)."""
+        # Axial force of every element at the limit point, interpolated between the two steps around it
+        ind, x = results.limit_point_index, results.limit_point_fraction
+        step = results.Element_Forces[ind]
+        next_step = results.Element_Forces[ind + 1] if x > 0 else step
+        axial_force = {ele_tag: abs(forces[0] + (next_forces[0] - forces[0]) * x)
+                       for (ele_tag, forces), (_, next_forces) in zip(step, next_step)}
+        return self.tau_b_from_axial_forces(axial_force, alpha)
+
+    def run_load_controlled_analysis_with_converged_tau_b(self, tau_b_tolerance=1e-3, max_iterations=20, initial_tau_b=1, **analysis_kwargs):
+        """Repeats the load controlled analysis, each time with the tau_b found from the axial forces at the full load
+        of the previous one, until tau_b stops changing. analysis_kwargs are passed to run_load_controlled_anlaysis.
+        Returns the drift, results and fail_during_LCA of the last analysis, and the tau_b used in it.
+        If the frame goes past buckling or does not reach the full load, that analysis is returned as it is."""
+        if not self.Elastic_analysis:
+            raise ValueError("tau_b is only for elastic analysis (Elastic_analysis=True)")
+        tau_b = initial_tau_b
+        for iteration in range(max_iterations):
+            # keep the load and imperfection directions found earlier
+            frame = self.rebuild_with_overrides(tau_b=tau_b, use_tau_b=True,
+                                                wind_load_dirn=self.wind_load_dirn,
+                                                initial_out_of_straightness_dirn=self.initial_out_of_straightness_dirn)
+            frame.generate_Nodes_and_Element_Connectivity()
+            frame.create_distorted_nodes_and_element_connectivity()
+            frame.build_ops_model()
+            drift, results, fail_during_LCA = frame.run_load_controlled_anlaysis(**analysis_kwargs)
+
+            used_tau_b = tau_b if isinstance(tau_b, dict) else {member[0]: tau_b for member in frame.member_list}
+            if results.lowest_eigenvalue[-1] < 0 or results.load_ratio[-1] < 1 - 1e-6:
+                return drift, results, fail_during_LCA, used_tau_b
+
+            # Axial force of every element at the full load (the last step)
+            axial_force = {ele_tag: abs(forces[0]) for ele_tag, forces in results.Element_Forces[-1]}
+            new_tau_b = frame.tau_b_from_axial_forces(axial_force)
+            change = max(abs(new_tau_b[member_tag] - used_tau_b[member_tag]) for member_tag in new_tau_b)
+            if change < tau_b_tolerance:
+                return drift, results, fail_during_LCA, used_tau_b
+            tau_b = new_tau_b
+
+        raise RuntimeError(f"tau_b did not converge in {max_iterations} iterations (last change {change:.2e})")
+
+    def run_displacement_controlled_analysis_with_converged_tau_b(self, tau_b_tolerance=1e-3, max_iterations=20, initial_tau_b=1, **analysis_kwargs):
         """Repeats the displacement controlled analysis, each time with the tau_b found at the limit point of the
         previous one, until tau_b stops changing. analysis_kwargs are passed to run_displacement_controlled_analysis.
         Returns the results and fail_during_LCA of the last analysis, and the tau_b used in it."""

@@ -996,10 +996,15 @@ def write_interaction_results_to_json_file(
             os.makedirs(interaction_diagram_save_path, exist_ok=True)
             # plt.savefig(os.path.join(interaction_diagram_save_path, f'interaction_diagram_before_writing_to_file_{analysis}_{frame}.png'))
             # plt.close()
-            
-            
-            results = compute_results(duplicate_frame,interaction_curve,analysis,del2_theta_list,calculate_del2_over_del1=calculate_del2_over_del1)
+
+            # duplicate_frame is the frame of the last analysis run, so rebuild it with this analysis's options
+            analysis_frame = duplicate_frame.rebuild_with_overrides(**Analysis_Info[analysis],
+                                                                    wind_load_dirn=duplicate_frame.wind_load_dirn,
+                                                                    initial_out_of_straightness_dirn=duplicate_frame.initial_out_of_straightness_dirn)
+
+            results = compute_results(analysis_frame,interaction_curve,analysis,del2_theta_list,calculate_del2_over_del1=calculate_del2_over_del1)
             results["exit_message"]=exit_message
+            results["analysis_options"]=Analysis_Info[analysis]
             original_results={"Original_ALR_H":ALR_H,
                             "Original_ALR_V":ALR_V}
             Original={f"{analysis}": original_results}

@@ -576,14 +576,7 @@ def update_or_create_json(
         f"JSON file '{file_path}' updated successfully."
     )
 
-def equally_spaced_thetas(interaction_curve, no_of_points=50):
-    """Angles (degrees) of points on the interaction diagram that are equally spaced in ALR_V, from 0 to the largest ALR_V."""
-    ALR_V_values = np.linspace(0, max(interaction_curve.idy), no_of_points)
-    theta_list = []
-    for ALR_V in ALR_V_values:
-        ALR_H = interaction_curve.find_x_given_y(float(ALR_V), '+')  # the class takes one y value at a time
-        theta_list.append(float(np.degrees(np.arctan2(ALR_V, ALR_H))))
-    return theta_list
+
 
 def my_scatter_plot(data_df, x_col, y_col, hover_data=None, xlabel=None, ylabel=None, title='Interactive Scatter Plot'):
 
@@ -1312,6 +1305,7 @@ def plot_Dmax_error_vs_Radial_Error(json_file_path,benchmark_analysis,test_analy
         plt.grid(True)
         plt.show()
 
+
 def equally_spaced_thetas(interaction_curve, no_of_points=50):
     """Angles (degrees) of points on the interaction diagram that are equally spaced in ALR_V, from 0 to the largest ALR_V."""
     ALR_V_values = np.linspace(0, max(interaction_curve.idy), no_of_points)
@@ -1374,7 +1368,7 @@ def compute_del2_over_del1(file_path, no_of_points=90, analysis_types_list=None)
         Material_details=convert_dict_items_to_class_attributes(Material_dict)
         Steel=Steel_Material(mat_tag=2,E=Material_details.E,Fy=Material_details.Fy)
         data['Material_obj']= Steel
-        Frame = MFColumn_2D.from_dict(data)
+        Frame = MFColumn_2D.from_dict({**data, **Analysis_Info[analysis]})   # this analysis's own options
         print(Frame.P_M_M_interaction_limit)   
                  
         for theta in theta_list:
