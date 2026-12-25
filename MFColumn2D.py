@@ -43,10 +43,16 @@ class MFColumn_2D(Structures_2D):
             raise Exception("axis_i_roof_load is only defined for i=1 in MFColumn_2D class as there is only one axis in column models.")
         
     def floor_notional_load(self):
-        return (((self.D_multiplier*self.D_floor_intensity)+(self.L_multiplier*self.L_floor_intensity)))*0.002
+        gravity_load = (self.D_multiplier*self.D_floor_intensity)+(self.L_multiplier*self.L_floor_intensity)
+        if self.Leaning_column:
+            gravity_load += self.Leaning_column_floor_load   # applied without D/L multipliers, same as in Structures_2D
+        return gravity_load*0.002
 
     def roof_notional_load(self):
-        return (((self.D_multiplier*self.D_roof_intensity)+(self.L_r_multiplier*self.L_roof_intensity)))*0.002
+        gravity_load = (self.D_multiplier*self.D_roof_intensity)+(self.L_r_multiplier*self.L_roof_intensity)
+        if self.Leaning_column:
+            gravity_load += self.Leaning_column_roof_load   # applied without D/L multipliers, same as in Structures_2D
+        return gravity_load*0.002
     
     def get_control_node_and_dof(self,control_dir='L'):
         if control_dir=='L':
