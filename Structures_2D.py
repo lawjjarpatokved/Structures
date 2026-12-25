@@ -16,6 +16,7 @@ import matplotlib
 matplotlib.use("TkAgg")
 import numpy as np
 import matplotlib.pyplot as plt
+import json
 
 def nth_digit(num, n, m=None):
     m=1 if m is None else m
@@ -943,21 +944,22 @@ class Structures_2D:
 
 
         if self.Notional_load:
+            print(f"NOTIONAL: Leaning_column={self.Leaning_column}, floor load={self.Leaning_column_floor_load}, roof load={self.Leaning_column_roof_load}, vertical_load_scale={vertical_load_scale}")
             if self.wind_load_dirn.lower() == 'right':
                 for node in self.axis_i_floor_nodes(1):
                     ops.load(node, vertical_load_scale * self.floor_notional_load(), 0, 0.0)
-                    # print('line852',node,self.floor_notional_load())
+                    print(f"NOTIONAL: floor node {node}, floor_notional_load={self.floor_notional_load()}, applied={vertical_load_scale * self.floor_notional_load()}")
                 for node in self.axis_i_roof_nodes(1):
                     ops.load(node, vertical_load_scale * self.roof_notional_load(), 0, 0.0)
-                    # print('line856',node,lateral_load_scale * self.roof_notional_load()) 
+                    print(f"NOTIONAL: roof node {node}, roof_notional_load={self.roof_notional_load()}, applied={vertical_load_scale * self.roof_notional_load()}")
 
             elif self.wind_load_dirn.lower() == 'left':
                 for node in self.axis_i_floor_nodes(self.no_of_bays + 1):
                     ops.load(node, -vertical_load_scale * self.floor_notional_load(), 0, 0.0)
-                    # print('line862',node,self.floor_notional_load())
+                    print(f"NOTIONAL: floor node {node}, floor_notional_load={self.floor_notional_load()}, applied={-vertical_load_scale * self.floor_notional_load()}")
                 for node in self.axis_i_roof_nodes(self.no_of_bays + 1):
                     ops.load(node, -vertical_load_scale * self.roof_notional_load(), 0, 0.0)
-                    # print('line866',node,lateral_load_scale * self.roof_notional_load())
+                    print(f"NOTIONAL: roof node {node}, roof_notional_load={self.roof_notional_load()}, applied={-vertical_load_scale * self.roof_notional_load()}")
 
         if self.Leaning_column:
             ## Add vertical loads to the floor and roof nodes of leaning columns ##
@@ -2243,3 +2245,37 @@ class Structures_2D:
 
     def plot_deformed_shape(self):
         plot_deformed_2d(axis_equal=True,scale_factor=8)
+
+
+    def save_ops_model_to_json(self, file_path=None):
+        """Saves the current OpenSees model and the loads applied at each node as a JSON file.
+        Call it after the loads are applied. printModel does not write the loads to JSON, so they are added here."""
+        if file_path is None:
+            file_path = os.path.join("Column_Results", "ops_models", f"{self.Frame_id}.json")
+        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
+        if os.path.exists(file_path):
+            os.remove(file_path)   # always start with a new file
+
+        ops.printModel('-JSON', '-file', file_path)
+        with open(file_path, "r", encoding="utf-8") as file:
+            model = json.load(file)
+
+        # Every load in the model, in the order it was applied (zero loads are skipped)
+        node_tags = ops.getNodeLoadTags()
+        load_values = ops.getNodeLoadData()
+        loads = []
+        total = {}
+        for i, node in enumerate(node_tags):
+            Fx, Fy, M = load_values[3*i:3*i + 3]   # 3 dof per node
+            if Fx == 0 and Fy == 0 and M == 0:
+                continue
+            loads.append({"node": node, "Fx": Fx, "Fy": Fy, "M": M})
+            node_total = total.setdefault(str(node), {"Fx": 0.0, "Fy": 0.0, "M": 0.0})
+            node_total["Fx"] += Fx
+            node_total["Fy"] += Fy
+            node_total["M"] += M
+
+        model = {"applied_loads": loads, "total_load_at_each_node": total, **model}
+        with open(file_path, "w", encoding="utf-8") as file:
+            json.dump(model, file, indent=4)
+        print(f"OpenSees model saved in {file_path}")
