@@ -45,6 +45,7 @@ from scipy.interpolate import griddata
 
 CONFIG_PATH = Path(__file__).resolve().parent / "Columns_config.py"
 CONFIG_LOCK = FileLock(str(CONFIG_PATH) + ".lock", timeout=120)
+WIND_DIRN_LOCK = FileLock(str(CONFIG_PATH.parent / "wind_load_dirn_data.json.lock"), timeout=120)
 
 class wf_Database:
     def __init__(self,Section_name,unit=inch):
@@ -92,24 +93,32 @@ class convert_dict_items_to_class_attributes:
             setattr(self, k, v)    
 
 def load_wind_dirn_data(json_wind_dirn_path):
-    if not os.path.exists(json_wind_dirn_path):
-        return {}
+    with WIND_DIRN_LOCK:                                    # no other worker can write while we read
+        if not os.path.exists(json_wind_dirn_path):
+            return {}
 
-    try:
-        with open(json_wind_dirn_path, "r") as f:
-            content = f.read().strip()
+        try:
+            with open(json_wind_dirn_path, "r") as f:
+                content = f.read().strip()
 
-            if content == "":
-                return {}
+                if content == "":
+                    return {}
 
-            return json.loads(content)
+                return json.loads(content)
 
-    except json.JSONDecodeError:
-        return {}
+        except json.JSONDecodeError:
+            return {}
 
 def save_wind_dirn_data(data,json_wind_dirn_path):
-    with open(json_wind_dirn_path, "w") as f:
-        json.dump(data, f, indent=4)
+    with WIND_DIRN_LOCK:                                    # one worker at a time
+        latest = load_wind_dirn_data(json_wind_dirn_path)   # read again, other workers may have added frames
+        for frame_key, entry in data.items():
+            latest_entry = latest.setdefault(frame_key, dict(entry))
+            for key, value in entry.items():
+                if value not in (None, "unknown"):          # never replace a found direction with None
+                    latest_entry[key] = value
+        with open(json_wind_dirn_path, "w") as f:
+            json.dump(latest, f, indent=4)
 
 def ensure_frame_entry_exists(frame_key,data,json_wind_dirn_path):
     if frame_key not in data:
@@ -251,7 +260,7 @@ def  check_and_create_new_entries_in_column_config_file(
     **kwargs
 ):
     defaults = {
-        "column_no_of_ele": 4,
+        "column_no_of_ele": 8,
         "support": support,
         "load_comb_multipliers": [1, 0, 0, 1],
         "floor_to_roof_load_ratio":Floor_to_Roof_load_ratio,
