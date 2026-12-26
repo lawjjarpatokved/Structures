@@ -441,7 +441,9 @@ class Structures_2D:
             ratio = (geometric_imperfection_ratio if geometric_imperfection_ratio is not None else self.geometric_imperfection_ratio) * (1 if self.wind_load_dirn=='right' else -1)
             for i in range(len(self.all_nodes)):
                     self.all_nodes[i][1] = self.all_nodes[i][1] +ratio * self.all_nodes[i][2]
-    
+            if self.Leaning_column:
+                for node in self.Leaning_Nodes:
+                    node[1] = node[1] + ratio * node[2]
         else:
             print('Working in nominal geometry')
             pass
@@ -981,7 +983,6 @@ class Structures_2D:
 
             loaded_nodes=self.axis_i_floor_nodes(1)+self.axis_i_roof_nodes(1)
             loaded_nodes.sort()
-
             if self.wind_load_same_for_all_h:
                 for node in loaded_nodes:
                     ops.load(node, lateral_load_scale * self.Base_Wind_load * self.W_multiplier, 0, 0.0)
@@ -989,7 +990,7 @@ class Structures_2D:
             else:
                 for node in loaded_nodes:
                     coords = ops.nodeCoord(node)
-                    H = ops.nodeCoord(loaded_nodes[0])[1]
+                    H = ops.nodeCoord(loaded_nodes[-1])[1]
                     wind_load=self.Base_Wind_load*coords[1]/H ### Full Base Wind Load is applied at the top
                     ops.load(node, lateral_load_scale * wind_load * self.W_multiplier, 0, 0.0)
 
@@ -999,14 +1000,13 @@ class Structures_2D:
 
             loaded_nodes=self.axis_i_floor_nodes(self.no_of_bays + 1)+self.axis_i_roof_nodes(self.no_of_bays + 1)
             loaded_nodes.sort()
-
             if self.wind_load_same_for_all_h:
                 for node in loaded_nodes:
                     ops.load(node, -lateral_load_scale * self.Base_Wind_load* self.W_multiplier, 0, 0.0)
             else:
                 for node in loaded_nodes:
                     coords = ops.nodeCoord(node)
-                    H = ops.nodeCoord(loaded_nodes[0])[1]
+                    H = ops.nodeCoord(loaded_nodes[-1])[1]
                     wind_load=self.Base_Wind_load*coords[1]/H  ### Full Base Wind Load is applied at the top
                     ops.load(node, -lateral_load_scale *wind_load * self.W_multiplier, 0, 0.0)
 
@@ -1253,9 +1253,13 @@ class Structures_2D:
                                                         strength_reduction=1,
                                                         Geometric_Imperfection=True,
                                                         geometric_imperfection_ratio=1/500,
+                                                        wind_load_dirn='right',
+                                                        initial_out_of_straightness_ratio=0,
+                                                        P_M_M_interaction_limit=1,
                                                         use_tau_b=False,
                                                         Notional_load=False)
             Dummy_Frame_right.generate_Nodes_and_Element_Connectivity()
+            Dummy_Frame_right.create_distorted_nodes_and_element_connectivity()
             Dummy_Frame_right.build_ops_model()
             dummy_results_right,fail_during_LCA=Dummy_Frame_right.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,control_dir='V',
             lateral_load_scale=0,vertical_load_scale=1,analysis='proportional_limit_point',tolerance=1e-5,iterations=10)
@@ -1269,10 +1273,14 @@ class Structures_2D:
                                                         stiffness_reduction=0.8,
                                                         strength_reduction=1,
                                                         Geometric_Imperfection=True,
-                                                        geometric_imperfection_ratio=-1/500,
+                                                        geometric_imperfection_ratio=1/500,
+                                                        wind_load_dirn='left',
+                                                        initial_out_of_straightness_ratio=0,
+                                                        P_M_M_interaction_limit=1,
                                                         use_tau_b=False,
                                                         Notional_load=False)
             Dummy_Frame_left.generate_Nodes_and_Element_Connectivity()
+            Dummy_Frame_left.create_distorted_nodes_and_element_connectivity()
             Dummy_Frame_left.build_ops_model()
             dummy_results_left,fail_during_LCA=Dummy_Frame_left.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,control_dir='V',
             lateral_load_scale=0,vertical_load_scale=1,analysis='proportional_limit_point',tolerance=1e-5,iterations=10)
@@ -1305,11 +1313,11 @@ class Structures_2D:
             Dummy_Frame_right.build_ops_model()
             
 
-            dummy_results_right,fail_during_LCA =Dummy_Frame_right.run_displacement_controlled_analysis(target_disp=1,steps=1000,plot_defo=False,num_steps_LCA=50, 
+            dummy_results_right,fail_during_LCA =Dummy_Frame_right.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,num_steps_LCA=50, 
                                                       analysis='proportional_limit_point',
                                                       vertical_load_scale=1,
-                                                      lateral_load_scale=0.5,
-                                                      control_dir='L',try_smaller_steps=False,
+                                                      lateral_load_scale=0.01,
+                                                      control_dir='L',try_smaller_steps=False, 
                                                       live_plot=False,tolerance=1e-6,iterations=10) 
 
 
@@ -1329,10 +1337,10 @@ class Structures_2D:
             Dummy_Frame_left.create_distorted_nodes_and_element_connectivity()
             Dummy_Frame_left.build_ops_model()
   
-            dummy_results_left,fail_during_LCA =Dummy_Frame_left.run_displacement_controlled_analysis(target_disp=1,steps=1000,plot_defo=False,num_steps_LCA=50, 
+            dummy_results_left,fail_during_LCA =Dummy_Frame_left.run_displacement_controlled_analysis(target_disp=1,steps=10000,plot_defo=False,num_steps_LCA=50, 
                                                       analysis='proportional_limit_point',
                                                       vertical_load_scale=1,
-                                                      lateral_load_scale=0.5,
+                                                      lateral_load_scale=0.01,
                                                       control_dir='L',try_smaller_steps=False,
                                                       live_plot=False,tolerance=1e-6,iterations=10) 
 
