@@ -88,6 +88,8 @@ class Moment_Frame_2D(Structures_2D):
         # Control node for vertical deflection of beam node
         else:
             control_direction='vertical'
-            control_node = self.bay_i_internal_roof_nodes(1)[0]  
+            longest_bay = self.bay_width.index(max(self.bay_width))  ### this is done because in assymetric frames, the shorter beams may be pushed upward in gravity loading.
+            roof_nodes = self.bay_i_internal_roof_nodes(longest_bay)
+            control_node = roof_nodes[len(roof_nodes)//2]
             control_dof = 2  # vertical displacement
         return control_node,control_dof 
