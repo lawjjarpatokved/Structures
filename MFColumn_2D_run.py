@@ -1,3 +1,6 @@
+import os
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 from matplotlib.lines import Line2D
 from Moment_Frame_2D_Main import *
 from MFColumn2D import *
@@ -8,7 +11,7 @@ from libdenavit.OpenSees.get_fiber_data import *
 from libdenavit.OpenSees import plotting
 from libdenavit.interaction_diagram_2d import InteractionDiagram2d,cart2pol
 from Plots import plot_single_bar,line_plot
-import os
+import traceback
 import seaborn as sns
 from typing import List, Optional, Tuple
 import re
@@ -1035,11 +1038,11 @@ if __name__ == "__main__":
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
     column_section_names=['W14X43','W14X120','W14X311','W14X730','W18X311','W21X62','W40X264','W40X392','W40X593']
-    column_section_names=['W14X311']
+    # column_section_names=['W14X311']
 
 
-    slenderness_ratios = np.arange(120)
-    slenderness_ratios = [10,30,40,60,80]
+    slenderness_ratios = {'x': list(range(10, 101, 10)),    # 10 to 100
+                          'y': list(range(10, 161, 10))}    # 10 to 160
     No_of_stories=[1]
     
     bending_axes=['x','y']
@@ -1052,8 +1055,7 @@ if __name__ == "__main__":
     
     Material_type=["50_ksi"]
 
-    supports=['f','p']
-    # supports=['p']
+    supports=['p','f']
     
 
     Leaning_column=True
@@ -1067,7 +1069,7 @@ for support in supports:
             for no_of_story in No_of_stories:
                 for leaning_column_load_ratio in Leaning_column_load_ratios:
                     for column_section_name in column_section_names:
-                        for SR in slenderness_ratios:
+                        for SR in slenderness_ratios[bending_axis]:
         
 
                             # Distribute every complete combination among MPI ranks
@@ -1081,31 +1083,48 @@ for support in supports:
                                     f"SR={SR}"
                                 )
 
-                                frame_name = (
-                                    check_and_create_new_entries_in_column_config_file(
-                                        column_section_name,
-                                        SR,
-                                        no_of_story,
-                                        bending_axis,
-                                        material,
-                                        Leaning_column=Leaning_column,
-                                        Floor_to_Roof_load_ratio=1,
-                                        Leaning_Column_load_ratio=leaning_column_load_ratio,
-                                        support=support
+                                try:
+                                    frame_name = (
+                                        check_and_create_new_entries_in_column_config_file(
+                                            column_section_name,
+                                            SR,
+                                            no_of_story,
+                                            bending_axis,
+                                            material,
+                                            Leaning_column=Leaning_column,
+                                            Floor_to_Roof_load_ratio=1,
+                                            Leaning_Column_load_ratio=leaning_column_load_ratio,
+                                            support=support
+                                        )
                                     )
-                                )
+                                    # Skip this case if its file already has all the analyses
+                                    result_file = os.path.join("Column_Results/json_files", f"{frame_name}.json")
+                                    if os.path.exists(result_file):
+                                        with open(result_file, encoding="utf-8") as file:
+                                            saved = json.load(file)
+                                        if all(analysis in saved for analysis in Analysis_type):
+                                            print(f"Rank {pid}: already finished, going to the next case")
+                                            task_count += 1
+                                            continue
 
-                                write_interaction_results_to_json_file(
-                                    frame_list=[frame_name],
-                                    analysis_list=Analysis_type,
-                                    proportional=False,
-                                    step_size_V=step_size_V,
-                                    step_size_L=step_size_L,
-                                    tolerance_V=tolerance_V,
-                                    tolerance_L=tolerance_L,
-                                    iterations=iterations,
-                                    calculate_del2_over_del1=True,
-                                )
+                                    write_interaction_results_to_json_file(
+                                        frame_list=[frame_name],
+                                        analysis_list=Analysis_type,
+                                        proportional=False,
+                                        step_size_V=step_size_V,
+                                        step_size_L=step_size_L,
+                                        tolerance_V=tolerance_V,
+                                        tolerance_L=tolerance_L,
+                                        iterations=iterations,
+                                        calculate_del2_over_del1=True,
+                                    )
+
+                                except Exception:
+                                    plt.close("all")
+                                    with open(f"failed_cases_rank_{pid}.txt", "a") as file:
+                                        file.write(f"{support} {bending_axis} stories={no_of_story} LCLR={leaning_column_load_ratio} "
+                                                   f"{column_section_name} SR={SR}\n{traceback.format_exc()}\n")
+                                    print(f"Rank {pid}: FAILED, going to the next case. See failed_cases_rank_{pid}.txt")
 
                             task_count += 1
 

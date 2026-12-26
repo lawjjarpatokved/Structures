@@ -3,16 +3,17 @@ from Analysis_config import Analysis_Info
 from Materials_config import Material_Info
 from helpers import Steel_Material,save_analysis_history_figures,wide_flange_database,inch
 import os
+import matplotlib.pyplot as plt
 
 
-Frame_id= "Trial_MFColumn_2D"
+Frame_id= "Trial_MFColumn_2D_2"
 column_section_name='W40X392'
 bending_axes='x'
 slenderness_ratio=40
-no_of_stories=1
+no_of_stories=7
 support='p'
 Material='50_ksi'  # Options: '36_ksi', '50_ksi'
-Analysis_type='DAM'    ###@verify DAM has been added to analysis config
+Analysis_type='GMNIA'    ###@verify DAM has been added to analysis config
 wind_load_dirn='left'
 initial_out_of_straightness_dirn = 'left'
 
@@ -37,7 +38,7 @@ story_height = round(float(slenderness_ratio * r), 3)
 
 details_dict = {
     "storey_height": [story_height]*no_of_stories,
-    "no_of_elements_column": 4,
+    "no_of_elements_column": 8,
     "column_section": {
         "common_and_exceptions": {
             "common": (column_section_name, bending_axes)
@@ -69,9 +70,9 @@ details_dict = {
     "wind_load_dirn": wind_load_dirn,
     "initial_out_of_straightness_dirn": initial_out_of_straightness_dirn,
     "Leaning_column": True,
-    "Leaning_column_offset": 2,
-    "Leaning_column_floor_load": 10,
-    "Leaning_column_roof_load": 10,
+    "Leaning_column_offset": 10,
+    "Leaning_column_floor_load": 2000,
+    "Leaning_column_roof_load": 2000,
     "floor_nodes_free": False,
     "wind_load_same_for_all_h": False,
 }
@@ -81,6 +82,15 @@ Frame=MFColumn_2D.from_dict(details_dict=details_dict)
 Frame.generate_Nodes_and_Element_Connectivity()
 Frame.create_distorted_nodes_and_element_connectivity()
 Frame.build_ops_model()
+Frame.plot_model()
+plt.show()
+# Check of the applied loads: full vertical load, no wind
+drift, check_results, _ = Frame.run_load_controlled_anlaysis(vertical_load_scale=1, lateral_load_scale=1, num_steps_LCA=10)
+print('Load factor reached:', check_results.load_ratio[-1])                      # should be 1.0
+print('Main column vertical reaction:', check_results.vertical_reaction[-1])     # should be 1000 x number of stories
+Frame.save_ops_model_to_json()
+input()
+Frame.build_ops_model()   # rebuild a clean model for the analysis that follows
 
 vertical_load_scale=1
 lateral_load_scale=0
@@ -109,6 +119,7 @@ if Frame.use_tau_b:
     print('Converged tau_b of each member:', tau_b)
 else:
     results,fail_during_LCA =Frame.run_displacement_controlled_analysis(**analysis_settings)
+
 
 save_analysis_history_figures(
     parent_folder=analysis_folder,
